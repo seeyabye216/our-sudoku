@@ -18,6 +18,7 @@
   outline-offset: -3px;
 }
 .cell.number-match, #big button.completed { background: #f9df78; }
+.cell.candidate-match { background: #f7c6c7; }
 .notes {
   display: flex;
   flex-direction: column;
@@ -270,6 +271,7 @@ function render() {
       cell.classList.toggle('bad', !given && conflict);
       if (!conflict) conflictFreeCounts[entry]++;
     } else if (notes[i].length) {
+      cell.classList.toggle('candidate-match', notes[i].includes(highlightedDigit));
       cell.append(renderNotes(notes[i]));
     }
     board.append(cell);
