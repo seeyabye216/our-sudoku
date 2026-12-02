@@ -235,46 +235,56 @@ function rememberPuzzle(clues) {
   } catch (error) {}
 }
 
+const saveKey = 'our-sudoku-v1';
+
 function save() {
   const state = {puzzle, solution, entries, notes, difficulty};
   if (completionAcknowledged) state.completionAcknowledged = true;
   if (generated) state.generated = true;
   try {
-    localStorage.setItem('our-sudoku-v1', JSON.stringify(state));
+    const serialized = JSON.stringify(state);
+    if (localStorage.getItem(saveKey) !== serialized) localStorage.setItem(saveKey, serialized);
   } catch (error) {}
 }
 function commit(){history.push(snapshot());if(history.length>150)history.shift();future=[]}function candidates(i){if(entries[i])return [];let used=new Set(entries.filter((x,j)=>x&&peers(i,j)));return [1,2,3,4,5,6,7,8,9].filter(n=>!used.has(n))}
 
-function render() {
-  const board = $('board');
+const board = $('board');
+const boardCells = Array.from({length: 81}, (_, index) => {
+  const cell = document.createElement('button');
+  cell.className = 'cell';
+  cell.classList.toggle('shade', (Math.floor(index / 27) + Math.floor(index % 9 / 3)) % 2 === 1);
+  cell.classList.toggle('boxright', index % 9 === 2 || index % 9 === 5);
+  cell.classList.toggle('boxbottom', Math.floor(index / 9) === 2 || Math.floor(index / 9) === 5);
+  cell.onclick = () => selectSquare(index);
+  board.append(cell);
+  return cell;
+});
+const cellContents = [];
+
+function render(persist = false) {
   const highlightedDigit = activeNumber?.digit;
   const conflictFreeCounts = Array(10).fill(0);
-  board.innerHTML = '';
 
-  for (let i = 0; i < 81; i++) {
-    const cell = document.createElement('button');
-    const entry = entries[i];
-    const given = puzzle[i] !== '0';
-    cell.className = 'cell';
-    cell.classList.toggle('shade', (Math.floor(i / 27) + Math.floor(i % 9 / 3)) % 2 === 1);
+  for (const [index, cell] of boardCells.entries()) {
+    const entry = entries[index];
+    const marks = notes[index];
+    const given = puzzle[index] !== '0';
+    const conflict = Boolean(entry && entries.some((other, peer) => other === entry && peers(index, peer)));
     cell.classList.toggle('given', given);
-    cell.classList.toggle('boxright', i % 9 === 2 || i % 9 === 5);
-    cell.classList.toggle('boxbottom', Math.floor(i / 9) === 2 || Math.floor(i / 9) === 5);
-    cell.classList.toggle('selected', selected === i);
+    cell.classList.toggle('selected', selected === index);
+    cell.classList.toggle('hinted', false);
     cell.classList.toggle('number-match', activeNumber?.pencil === false && entry === highlightedDigit);
-    cell.setAttribute('aria-label', `Row ${Math.floor(i / 9) + 1} column ${i % 9 + 1}, ${entry || 'empty'}`);
-    cell.onclick = () => selectSquare(i);
+    cell.classList.toggle('candidate-match', !entry && marks.includes(highlightedDigit));
+    cell.classList.toggle('bad', !given && conflict);
+    if (entry && !conflict) conflictFreeCounts[entry]++;
 
-    if (entry) {
-      cell.textContent = entry;
-      const conflict = entries.some((other, j) => other === entry && peers(i, j));
-      cell.classList.toggle('bad', !given && conflict);
-      if (!conflict) conflictFreeCounts[entry]++;
-    } else if (notes[i].length) {
-      cell.classList.toggle('candidate-match', notes[i].includes(highlightedDigit));
-      cell.append(renderNotes(notes[i]));
+    const content = entry || marks.join('');
+    if (cellContents[index] !== content) {
+      cellContents[index] = content;
+      cell.setAttribute('aria-label', `Row ${Math.floor(index / 9) + 1} column ${index % 9 + 1}, ${entry || 'empty'}`);
+      cell.textContent = entry || '';
+      if (!entry && marks.length) cell.append(renderNotes(marks));
     }
-    board.append(cell);
   }
 
   for (const [id, pencil] of [['big', false], ['small', true]]) {
@@ -292,7 +302,7 @@ function render() {
   $('undo').disabled = !history.length;
   $('redo').disabled = !future.length;
   updateCompletion();
-  save();
+  if (persist) save();
 }
 
 function updateCompletion() {
@@ -340,20 +350,17 @@ function renderNotes(marks) {
 function selectSquare(index) {
   selected = index;
   squareFirst = !activeNumber;
-  if (activeNumber) {
-    input(activeNumber);
-  }
-  render();
+  render(activeNumber ? input(activeNumber) : false);
 }
 
 function input({digit, pencil}, replace = false) {
   if (puzzle[selected] !== '0') {
     $('status').textContent = 'That number is part of the original puzzle.';
-    return;
+    return false;
   }
 
   const current = entries[selected];
-  if (current && (pencil || (!replace && current !== digit))) return;
+  if (current && (pencil || (!replace && current !== digit))) return false;
 
   commit();
   if (pencil) {
@@ -371,17 +378,19 @@ function input({digit, pencil}, replace = false) {
     }
   }
   $('status').textContent = '';
+  return true;
 }
 
 function selectNumber(digit, pencil) {
+  let changed = false;
   if (activeNumber?.digit === digit && activeNumber.pencil === pencil && !squareFirst) {
     activeNumber = null;
   } else {
     activeNumber = {digit, pencil};
-    if (squareFirst) input(activeNumber, true);
+    if (squareFirst) changed = input(activeNumber, true);
   }
   squareFirst = false;
-  render();
+  render(changed);
 }
 
 function start(level, record, isGenerated = false) {
@@ -402,7 +411,7 @@ function start(level, record, isGenerated = false) {
   completionAcknowledged = false;
   $('difficulty').value = level;
   $('status').textContent = 'New puzzle ready. Tap a square first, or select a number to use it on multiple squares. Tap the highlighted number again to clear it.';
-  render();
+  render(true);
 }
 
 for (const [id, pencil] of [['big', false], ['small', true]]) {
@@ -443,7 +452,7 @@ $('reset').onclick = () => {
     start(difficulty, [puzzle, solution], generated);
   }
 };
-$('erase').onclick=()=>{if(puzzle[selected]!=='0')return;commit();entries[selected]=0;notes[selected]=[];render()};$('undo').onclick=()=>{if(!history.length)return;future.push(snapshot());let s=history.pop();entries=s.entries;notes=s.notes;render()};$('redo').onclick=()=>{if(!future.length)return;history.push(snapshot());let s=future.pop();entries=s.entries;notes=s.notes;render()};$('candidates').onclick=()=>{commit();for(let i=0;i<81;i++)if(!entries[i])notes[i]=candidates(i);render();$('status').textContent='Pencil marks filled for empty squares.'};$('hint').onclick=()=>{let i=entries.findIndex((x,j)=>!x&&candidates(j).length===1);if(i<0){$('status').textContent='No naked single found. More advanced teaching hints are coming later.';return}selected=i;squareFirst=true;render();$('board').children[i].classList.add('hinted');$('status').textContent=`Look at row ${Math.floor(i/9)+1}, column ${i%9+1}: only ${candidates(i)[0]} is possible here, based on the numbers already placed.`};
+$('erase').onclick=()=>{if(puzzle[selected]!=='0')return;commit();entries[selected]=0;notes[selected]=[];render(true)};$('undo').onclick=()=>{if(!history.length)return;future.push(snapshot());let s=history.pop();entries=s.entries;notes=s.notes;render(true)};$('redo').onclick=()=>{if(!future.length)return;history.push(snapshot());let s=future.pop();entries=s.entries;notes=s.notes;render(true)};$('candidates').onclick=()=>{commit();for(let i=0;i<81;i++)if(!entries[i])notes[i]=candidates(i);render(true);$('status').textContent='Pencil marks filled for empty squares.'};$('hint').onclick=()=>{let i=entries.findIndex((x,j)=>!x&&candidates(j).length===1);if(i<0){$('status').textContent='No naked single found. More advanced teaching hints are coming later.';return}selected=i;squareFirst=true;render();$('board').children[i].classList.add('hinted');$('status').textContent=`Look at row ${Math.floor(i/9)+1}, column ${i%9+1}: only ${candidates(i)[0]} is possible here, based on the numbers already placed.`};
 $('check').onclick = () => {
   if (!obeysRules(puzzle, entries)) {
     $('status').textContent = 'Check the conflicting numbers. A digit may appear only once per row, column, and box.';
@@ -485,13 +494,13 @@ function restoreGame(saved) {
   selected = entries.findIndex(digit => !digit);
   if (selected < 0) selected = 0;
   $('difficulty').value = difficulty;
-  render();
+  render(true);
   return true;
 }
 
 let savedGame;
 try {
-  savedGame = JSON.parse(localStorage.getItem('our-sudoku-v1'));
+  savedGame = JSON.parse(localStorage.getItem(saveKey));
 } catch (error) {}
 if (!restoreGame(savedGame)) {
   refreshPlayedPuzzles();
