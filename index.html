@@ -260,8 +260,9 @@ const boardCells = Array.from({length: 81}, (_, index) => {
   return cell;
 });
 const cellContents = [];
+const completedDigits = new Map();
 
-function render(persist = false) {
+function render(persist = false, blinkCompletions = true) {
   const highlightedDigit = activeNumber?.digit;
   const conflictFreeCounts = Array(10).fill(0);
 
@@ -282,8 +283,14 @@ function render(persist = false) {
     if (cellContents[index] !== content) {
       cellContents[index] = content;
       cell.setAttribute('aria-label', `Row ${Math.floor(index / 9) + 1} column ${index % 9 + 1}, ${entry || 'empty'}`);
-      cell.textContent = entry || '';
-      if (!entry && marks.length) cell.append(renderNotes(marks));
+      cell.textContent = '';
+      if (entry) {
+        const digit = document.createElement('span');
+        digit.textContent = entry;
+        cell.append(digit);
+      } else if (marks.length) {
+        cell.append(renderNotes(marks));
+      }
     }
   }
 
@@ -295,7 +302,15 @@ function render(persist = false) {
       button.setAttribute('aria-pressed', String(pressed));
       if (!pencil) {
         // Nine conflict-free placements guarantee one in each 3×3 region.
-        button.classList.toggle('completed', conflictFreeCounts[digit] === 9);
+        const complete = conflictFreeCounts[digit] === 9;
+        button.classList.toggle('completed', complete);
+        if (!complete || !blinkCompletions) {
+          for (const animation of completedDigits.get(digit) ?? []) animation.cancel();
+          completedDigits.delete(digit);
+        }
+        if (complete && !completedDigits.has(digit)) {
+          completedDigits.set(digit, blinkCompletions ? blinkDigit(digit) : []);
+        }
       }
     });
   }
@@ -303,6 +318,19 @@ function render(persist = false) {
   $('redo').disabled = !future.length;
   updateCompletion();
   if (persist) save();
+}
+
+function blinkDigit(digit) {
+  const animations = [];
+  for (const [index, cell] of boardCells.entries()) {
+    if (entries[index] !== digit) continue;
+    const animation = cell.firstElementChild?.animate?.(
+      [{opacity: 1}, {opacity: 0, offset: 0.35}, {opacity: 0, offset: 0.55}, {opacity: 1}],
+      {duration: 300}
+    );
+    if (animation) animations.push(animation);
+  }
+  return animations;
 }
 
 function updateCompletion() {
@@ -411,7 +439,7 @@ function start(level, record, isGenerated = false) {
   completionAcknowledged = false;
   $('difficulty').value = level;
   $('status').textContent = 'New puzzle ready. Tap a square first, or select a number to use it on multiple squares. Tap the highlighted number again to clear it.';
-  render(true);
+  render(true, false);
 }
 
 for (const [id, pencil] of [['big', false], ['small', true]]) {
@@ -494,7 +522,7 @@ function restoreGame(saved) {
   selected = entries.findIndex(digit => !digit);
   if (selected < 0) selected = 0;
   $('difficulty').value = difficulty;
-  render(true);
+  render(true, false);
   return true;
 }
 
