@@ -247,7 +247,7 @@ function commit(){history.push(snapshot());if(history.length>150)history.shift()
 
 function render() {
   const board = $('board');
-  const highlightedDigit = activeNumber?.pencil === false ? activeNumber.digit : null;
+  const highlightedDigit = activeNumber?.digit;
   const conflictFreeCounts = Array(10).fill(0);
   board.innerHTML = '';
 
@@ -261,7 +261,7 @@ function render() {
     cell.classList.toggle('boxright', i % 9 === 2 || i % 9 === 5);
     cell.classList.toggle('boxbottom', Math.floor(i / 9) === 2 || Math.floor(i / 9) === 5);
     cell.classList.toggle('selected', selected === i);
-    cell.classList.toggle('number-match', entry === highlightedDigit);
+    cell.classList.toggle('number-match', activeNumber?.pencil === false && entry === highlightedDigit);
     cell.setAttribute('aria-label', `Row ${Math.floor(i / 9) + 1} column ${i % 9 + 1}, ${entry || 'empty'}`);
     cell.onclick = () => selectSquare(i);
 
