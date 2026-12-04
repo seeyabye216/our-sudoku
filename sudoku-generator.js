@@ -178,6 +178,139 @@ const SudokuGenerator = (() => {
     }
   }
 
+  function remotePairs(candidates) {
+    const groups = new Map();
+    for (const index of cells) {
+      const mask = candidates[index];
+      if (bitCount[mask] !== 2) continue;
+      if (!groups.has(mask)) groups.set(mask, []);
+      groups.get(mask).push(index);
+    }
+    for (const [mask, group] of groups) {
+      if (group.length < 4) continue;
+      const neighbors = new Map(group.map(index => [index, group.filter(other => peers[index].includes(other))]));
+      for (const start of group) {
+        const paths = new Map([[start, [start]]]);
+        const queue = [start];
+        let bipartite = true;
+        for (const index of queue) {
+          const path = paths.get(index);
+          for (const other of neighbors.get(index)) {
+            if (!paths.has(other)) {
+              paths.set(other, [...path, other]);
+              queue.push(other);
+            } else if (paths.get(other).length % 2 === path.length % 2) {
+              bipartite = false;
+            }
+          }
+        }
+        if (!bipartite) continue;
+        for (const [end, chain] of paths) {
+          if (chain.length < 4 || chain.length % 2 !== 0) continue;
+          const targets = peers[start].filter(index =>
+            !chain.includes(index) && peers[end].includes(index) &&
+            (candidates[index] & mask) && (candidates[index] & ~mask));
+          if (targets.length) {
+            const connections = chain.slice(1).map((cell, index) => {
+              const from = chain[index];
+              return {from, to: cell, regions: cellUnits[from].filter(unit => cellUnits[cell].includes(unit))};
+            });
+            return {cells: targets, mask, source: chain, connections};
+          }
+        }
+      }
+    }
+  }
+
+  function xWing(candidates) {
+    for (const orientation of ['row', 'column']) {
+      const rowBased = orientation === 'row';
+      const bases = rowBased ? units.slice(0, 9) : units.slice(9, 18);
+      const baseUnit = line => rowBased ? line : line + 9;
+      const coverUnit = line => rowBased ? line + 9 : line;
+      for (const digit of digits) {
+        const mask = 1 << digit;
+        const matching = new Map();
+        for (const [line, indices] of bases.entries()) {
+          const offsets = [];
+          for (let i = 0; i < 9; i++) if (candidates[indices[i]] & mask) offsets.push(i);
+          if (offsets.length !== 2) continue;
+          const key = offsets[0] * 9 + offsets[1];
+          if (!matching.has(key)) matching.set(key, []);
+          matching.get(key).push(line);
+        }
+        for (const [key, lines] of matching) {
+          if (lines.length !== 2) continue;
+          const offsets = [Math.floor(key / 9), key % 9];
+          const baseRegions = lines.map(baseUnit);
+          const coverRegions = offsets.map(coverUnit);
+          const corners = lines.flatMap(line => offsets.map(offset => bases[line][offset]));
+          const targets = coverRegions.flatMap(unit => units[unit].filter(index =>
+            !corners.includes(index) && (candidates[index] & mask)));
+          if (targets.length && targets.every(index => candidates[index] & ~mask)) {
+            return {cells: targets, mask, source: corners, orientation, baseRegions, coverRegions};
+          }
+        }
+      }
+    }
+  }
+
+  function bugPlusOne(candidates, {grid, uniqueAnswer}) {
+    if (!grid) return;
+    let exceptional = -1;
+    for (const index of cells) {
+      if (grid[index]) {
+        if (candidates[index]) return;
+        continue;
+      }
+      const count = bitCount[candidates[index]];
+      if (count === 2) continue;
+      if (count !== 3 || exceptional !== -1) return;
+      exceptional = index;
+    }
+    if (exceptional < 0) return;
+    const places = units.map(indices => {
+      const counts = Array(10).fill(0);
+      let placed = 0;
+      for (const index of indices) {
+        if (grid[index]) placed |= 1 << grid[index];
+        for (let bits = candidates[index]; bits; bits &= bits - 1) {
+          counts[Math.log2(bits & -bits)]++;
+        }
+      }
+      return {counts, placed};
+    });
+    const regions = cellUnits[exceptional];
+    const digit = digits.find(value => (candidates[exceptional] & (1 << value)) &&
+      regions.every(unit => places[unit].counts[value] === 3));
+    if (!digit) return;
+    // After removing the extra candidate, every missing digit must occur twice in every unit.
+    for (const [unit, {counts, placed}] of places.entries()) {
+      for (const value of digits) {
+        const extra = value === digit && regions.includes(unit) ? 1 : 0;
+        if (counts[value] - extra !== (placed & (1 << value) ? 0 : 2)) return;
+      }
+    }
+    const answer = uniqueAnswer();
+    if (!answer || Number(answer[exceptional]) !== digit ||
+        cells.some(index => grid[index] ? grid[index] !== Number(answer[index]) :
+          !(candidates[index] & (1 << Number(answer[index]))))) return;
+    return {cell: exceptional, digit, source: cells.filter(index => candidates[index]), keep: candidates[exceptional]};
+  }
+
+  function lookupUniqueAnswer(clues, expired) {
+    let checked = false;
+    let answer;
+    return () => {
+      if (!checked) {
+        const result = search(clues, 2, {nodeLimit: 12000, expired});
+        if (!result.exhausted && result.count === 1) answer = result.answer;
+        checked = true;
+      }
+      return answer;
+    };
+  }
+
   const techniques = [
     {name: 'naked single', level: 'easy', find: nakedSingle},
     {name: 'hidden single', level: 'moderate', find: hiddenSingle},
@@ -186,12 +319,15 @@ const SudokuGenerator = (() => {
     {name: 'hidden pair', level: 'difficult', find: candidates => hiddenSubset(candidates, 2)},
     {name: 'naked triple', level: 'difficult', find: nakedTriple},
     {name: 'hidden triple', level: 'difficult', find: candidates => hiddenSubset(candidates, 3)},
+    {name: 'remote pairs', level: 'difficult', find: remotePairs},
+    {name: 'x-wing', level: 'difficult', find: xWing},
+    {name: 'bug+1', level: 'difficult', find: bugPlusOne},
   ];
   const levels = ['easy', 'moderate', 'difficult'];
 
-  function nextStep(candidates, enabled) {
+  function nextStep(candidates, enabled, context) {
     for (const technique of enabled) {
-      const action = technique.find(candidates);
+      const action = technique.find(candidates, context);
       if (action) return {...action, technique: technique.name, level: technique.level};
     }
   }
@@ -199,21 +335,35 @@ const SudokuGenerator = (() => {
   function describeStep(step, masks) {
     const placement = 'digit' in step;
     const mask = placement ? 1 << step.digit : step.mask;
+    const affected = placement ? [...peers[step.cell], step.cell] : step.cells;
+    const removalMask = cell => placement && cell === step.cell ? allDigits & ~mask : mask;
+    let regions;
+    if (placement) regions = cellUnits[step.cell].slice();
+    else if (step.connections) regions = [...new Set(step.connections.flatMap(link => link.regions))];
+    else if (step.orientation) regions = [...step.baseRegions, ...step.coverRegions];
+    else regions = [step.unit, ...(step.target === undefined ? [] : [step.target])];
     return {
       technique: step.technique,
       level: step.level,
-      participatingCells: placement ? [step.cell] : step.source,
+      participatingCells: step.source ?? [step.cell],
       candidates: digits.filter(digit => (step.keep ?? mask) & (1 << digit)),
       // Units 0–8 are rows, 9–17 columns, and 18–26 boxes; indices are zero-based.
-      regions: placement ? cellUnits[step.cell].slice() : [step.unit, ...(step.target === undefined ? [] : [step.target])],
-      eliminations: (placement ? peers[step.cell] : step.cells).filter(cell => masks[cell] & mask)
-        .map(cell => ({cell, candidates: digits.filter(digit => (masks[cell] & mask) & (1 << digit))})),
+      regions,
+      eliminations: affected.filter(cell => masks[cell] & removalMask(cell))
+        .map(cell => ({cell, candidates: digits.filter(digit => (masks[cell] & removalMask(cell)) & (1 << digit))})),
       ...(placement ? {placement: {cell: step.cell, digit: step.digit}} : {}),
+      ...(step.connections ? {connections: step.connections} : {}),
+      ...(step.orientation ? {xWing: {
+        orientation: step.orientation, corners: step.source,
+        baseRegions: step.baseRegions, coverRegions: step.coverRegions,
+      }} : {}),
     };
   }
 
-  function findLogicalStep(masks, techniqueName) {
-    const step = nextStep(masks, techniques.filter(technique => !techniqueName || technique.name === techniqueName));
+  function findLogicalStep(masks, techniqueName, {grid, clues = grid} = {}) {
+    const enabled = techniques.filter(technique => !techniqueName || technique.name === techniqueName);
+    const context = {grid, uniqueAnswer: lookupUniqueAnswer(clues ? Array.from(clues, Number) : [], () => false)};
+    const step = nextStep(masks, enabled, context);
     if (step) return describeStep(step, masks);
   }
 
@@ -230,10 +380,11 @@ const SudokuGenerator = (() => {
     });
     let level = 'easy';
     const steps = [];
+    const context = {grid, uniqueAnswer: lookupUniqueAnswer(grid.slice(), expired)};
     const enabled = techniqueNames ? techniques.filter(technique => techniqueNames.includes(technique.name)) : techniques;
     while (grid.includes(0)) {
       if (expired() || grid.some((digit, index) => !digit && !candidates[index])) return {solved: false, steps};
-      const step = nextStep(candidates, enabled);
+      const step = nextStep(candidates, enabled, context);
       if (!step) return {solved: false, steps};
       if (recordSteps) steps.push(describeStep(step, candidates));
       if (levels.indexOf(step.level) > levels.indexOf(level)) level = step.level;
@@ -282,5 +433,5 @@ const SudokuGenerator = (() => {
     return null;
   }
 
-  return {search, logicalSolve, findLogicalStep, generate, maxAttempts, levels: Object.freeze([...levels]), validationVersion: 2};
+  return {search, logicalSolve, findLogicalStep, generate, maxAttempts, levels: Object.freeze([...levels]), validationVersion: 3};
 })();

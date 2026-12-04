@@ -245,7 +245,7 @@ test('100 generated puzzles per level are unique, varied, and logically solvable
   const answers = new Set();
   const random = seededRandom(82736);
   const previousTechniques = ['naked single', 'hidden single', 'locked candidates', 'naked pair'];
-  const addedTechniques = ['hidden pair', 'naked triple', 'hidden triple'];
+  const addedTechniques = ['hidden pair', 'naked triple', 'hidden triple', 'remote pairs', 'x-wing', 'bug+1'];
   const usage = Object.fromEntries(addedTechniques.map(name => [name, 0]));
   let requireNewTechnique = 0;
   for (const level of ['easy', 'moderate', 'difficult']) {
@@ -321,10 +321,10 @@ test('generated progress and played-puzzle history survive closing and reopening
   assert.equal(reopened.state().generated, true);
 });
 
-test('known Difficult seed exhausts the original 18-attempt budget', () => {
+test('a seeded Difficult request can exhaust 18 attempts and succeed within 72', () => {
   const generator = vm.runInNewContext(generatorScript + '\nSudokuGenerator');
-  assert.equal(generator.generate('difficult', new Set(), {random: seededRandom(250)}), null);
-  assert.ok(generator.generate('difficult', new Set(), {random: seededRandom(1)}));
+  assert.equal(generator.generate('difficult', new Set(), {random: seededRandom(287), attempts: 18}), null);
+  assert.ok(generator.generate('difficult', new Set(), {random: seededRandom(287), attempts: 72}));
 });
 
 test('a failed reserve request keeps the current game and reports the failure', async () => {
@@ -338,9 +338,10 @@ test('a failed reserve request keeps the current game and reports the failure', 
   assert.match(game.node('status').textContent, /current puzzle was kept/);
 });
 
-test('seeded Difficult generation can require each of the three new techniques', () => {
+test('seeded Difficult generation can require each added technique', () => {
   const generator = vm.runInNewContext(generatorScript + '\nSudokuGenerator');
-  const witnesses = [[193, 'hidden pair'], [547, 'naked triple'], [1321, 'hidden triple']];
+  const witnesses = [[193, 'hidden pair'], [547, 'naked triple'], [1321, 'hidden triple'],
+    [21, 'remote pairs'], [19, 'x-wing'], [19, 'bug+1']];
   for (const [seed, required] of witnesses) {
     const record = generator.generate('difficult', new Set(), { random: seededRandom(seed), attempts: 72 });
     assert.ok(record, `No puzzle for seed ${seed}`);
@@ -350,7 +351,7 @@ test('seeded Difficult generation can require each of the three new techniques',
     assert.equal(solved.answer, answer);
     assert.ok(solved.steps.some(step => step.technique === required));
     const alternatives = ['naked single', 'hidden single', 'locked candidates', 'naked pair',
-      'hidden pair', 'naked triple', 'hidden triple'].filter(name => name !== required);
+      'hidden pair', 'naked triple', 'hidden triple', 'remote pairs', 'x-wing', 'bug+1'].filter(name => name !== required);
     assert.equal(generator.logicalSolve(clues, { techniqueNames: alternatives }).solved, false, required);
   }
 });
