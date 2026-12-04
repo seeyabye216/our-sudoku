@@ -171,3 +171,14 @@ test('BUG+1 requires one trivalue cell, valid parity across every unit, and veri
   wrongParity[1] = bits([2, 9]);
   assert.equal(findLogicalStep(wrongParity, 'bug+1', {grid, clues}), undefined);
 });
+
+test('X-Wing classification verifies that disabling X-Wing stalls the solver', () => {
+  const { logicalSolve, requiresXWing, search } = vm.runInNewContext(source + '\nSudokuGenerator');
+  const clues = '203108000008400000000005000000067000000080754000000302005012900060300807007000000';
+  const unique = search(Array.from(clues, Number), 2);
+  assert.equal(unique.count, 1);
+  assert.equal(requiresXWing([clues, unique.answer]), true);
+  const easy = '530070000600195000098000060800060003400803001700020006060000280000419005000080079';
+  assert.equal(requiresXWing([easy, logicalSolve(easy).answer]), false);
+  assert.equal(requiresXWing([clues, unique.answer], () => true), null);
+});

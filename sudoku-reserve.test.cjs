@@ -6,9 +6,10 @@ const vm = require('node:vm');
 const source = readFileSync(require.resolve('./sudoku-reserve.js'), 'utf8');
 const { create, capacity, attemptLimit } = vm.runInNewContext(source + '\nSudokuReserve');
 
-function setup(batch, levels = ['easy', 'moderate', 'difficult']) {
+function setup(batch, levels = ['easy', 'moderate', 'difficult'], random = () => 1) {
   const queued = new Map();
   const used = new Set();
+  const delivered = [];
   const timers = new Map();
   let nextTimer = 0;
   let time = 0;
@@ -16,6 +17,7 @@ function setup(batch, levels = ['easy', 'moderate', 'difficult']) {
   let calls = 0;
   const store = Promise.resolve({
     async list() { return [...queued.values()]; },
+    async recordDelivery(item) { delivered.push(item); },
     async add(item, returning) {
       if (returning) used.delete(item.clues);
       if (queued.has(item.clues) || used.has(item.clues) ||
@@ -32,7 +34,7 @@ function setup(batch, levels = ['easy', 'moderate', 'difficult']) {
     },
   });
   const reserve = create({
-    levels, version: 1, excluded: [], visible: () => visible, store,
+    levels, version: 1, excluded: [], visible: () => visible, store, random,
     runBatch: options => batch(options, ++calls),
     now: () => time,
     schedule(callback, delay) { timers.set(++nextTimer, {callback, delay}); return nextTimer; },
@@ -49,7 +51,7 @@ function setup(batch, levels = ['easy', 'moderate', 'difficult']) {
     return true;
   }
 
-  return {reserve, queued, used, tick, calls: () => calls, timers,
+  return {reserve, queued, used, delivered, tick, calls: () => calls, timers,
     setVisible(value) { visible = value; reserve.wake(); }};
 }
 
@@ -138,6 +140,7 @@ test('worker batches stop at four attempts, at a result, or at their time budget
       performance: { now: () => time },
       SudokuGenerator: {
         validationVersion: 7,
+        requiresXWing: () => false,
         generate(level, seen, options) {
           assert.equal(level, 'difficult');
           assert.equal(seen.has('played'), true);
@@ -159,4 +162,102 @@ test('worker batches stop at four attempts, at a result, or at their time budget
   assert.equal(successful.used, 2);
   assert.deepEqual(successful.record, item(1));
   assert.equal(successful.version, 7);
+});
+
+test('targeted refills retain the first candidate and offer it when the attempt budget ends', async () => {
+  const game = setup(async ({attempts, targetXWing}, call) => {
+    assert.equal(targetXWing, true);
+    return {record: null, used: attempts, fallback: {record: item(call), xWingRequired: false}};
+  }, ['difficult'], () => 0);
+  game.reserve.wake();
+  for (let i = 0; i < 18; i++) await game.tick();
+  assert.deepEqual([...game.queued.keys()], [item(1)[0]]);
+  assert.equal(game.calls(), 18);
+  assert.equal(game.delivered.length, 0);
+  const ready = game.reserve.request('difficult', () => true, () => true);
+  await game.tick();
+  assert.equal(await ready, 'ready');
+  assert.equal(game.delivered.length, 1);
+  assert.equal(game.delivered[0].xWingRequired, false);
+});
+
+test('an empty reserve serves the first validated candidate from an in-flight targeting batch', async () => {
+  let deliver;
+  const game = setup(({targetXWing}, call) => {
+    if (call === 1) {
+      assert.equal(targetXWing, true);
+      return new Promise(resolve => { deliver = resolve; });
+    }
+    return {record: null, used: 1};
+  }, ['difficult'], () => 0);
+  game.reserve.wake();
+  await game.tick();
+  const ready = game.reserve.request('difficult', () => true, record => {
+    assert.equal(record[0], item(1)[0]);
+    return true;
+  });
+  deliver({record: item(2), xWingRequired: true, fallback: {record: item(1), xWingRequired: false}, used: 2});
+  await flush();
+  await game.tick();
+  assert.equal(await ready, 'ready');
+  assert.equal(game.delivered.length, 1);
+  assert.equal(game.delivered[0].xWingRequired, false);
+});
+
+test('foreground requests skip targeting and only successful Difficult claims count as delivered', async () => {
+  const game = setup(async ({targetXWing}, call) => {
+    if (call === 1) assert.equal(targetXWing, false);
+    return {record: item(call), xWingRequired: true, used: 1};
+  }, ['difficult'], () => 0);
+  const failed = game.reserve.request('difficult', () => true, () => false);
+  await game.tick();
+  await game.tick();
+  assert.equal(await failed, 'unavailable');
+  assert.equal(game.delivered.length, 0);
+  const ready = game.reserve.request('difficult', () => true, () => true);
+  await game.tick();
+  assert.equal(await ready, 'ready');
+  assert.equal(game.delivered.length, 1);
+  assert.equal(game.delivered[0].xWingRequired, true);
+});
+
+test('targeted worker keeps the earliest fallback but prefers a proven X-Wing', () => {
+  const worker = readFileSync(require.resolve('./sudoku-worker.js'), 'utf8');
+  let generated = 0;
+  let output;
+  const context = vm.createContext({
+    importScripts() {},
+    performance: {now: () => 0},
+    SudokuGenerator: {
+      validationVersion: 3,
+      generate(level, seen) {
+        assert.equal(level, 'difficult');
+        assert.equal(seen.size, generated);
+        return item(++generated);
+      },
+      requiresXWing: record => record[0] === item(3)[0],
+    },
+    self: {postMessage(value) { output = value; }},
+  });
+  vm.runInContext(worker, context);
+  context.self.onmessage({data: {level: 'difficult', seen: [], attempts: 4, targetXWing: true}});
+  assert.equal(output.used, 3);
+  assert.equal(output.record[0], item(3)[0]);
+  assert.equal(output.xWingRequired, true);
+  assert.equal(output.fallback.record[0], item(1)[0]);
+  assert.equal(output.fallback.xWingRequired, false);
+});
+
+test('Difficult background pilot chooses its lane once per reserve slot at the 40% threshold', async () => {
+  const draws = [0.1, 0.7, 0.39, 0.8, 0.4];
+  const lanes = [];
+  const game = setup(async ({targetXWing}, call) => {
+    lanes.push(targetXWing);
+    return {record: item(call), xWingRequired: targetXWing, used: 1};
+  }, ['difficult'], () => draws.shift());
+  game.reserve.wake();
+  for (let i = 0; i < 6; i++) await game.tick();
+  assert.deepEqual(lanes, [true, false, true, false, false]);
+  assert.equal(game.queued.size, 5);
+  assert.equal(await game.tick(), false);
 });

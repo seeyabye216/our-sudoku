@@ -6,6 +6,8 @@ const SudokuReserve = (() => {
   const batchSize = 4;
   const pause = 120;
   const cooldown = 60_000;
+  const xWingRefillShare = 0.4;
+  const deliveryStatsKey = 'difficult-delivery-stats';
   const gridPattern = /^[0-9]{81}$/;
   const answerPattern = /^[1-9]{81}$/;
 
@@ -67,6 +69,27 @@ const SudokuReserve = (() => {
               };
             });
           },
+          recordDelivery(item) {
+            return transaction('readwrite', store => {
+              const request = store.get(deliveryStatsKey);
+              request.onsuccess = () => {
+                const stats = request.result ?? {clues: deliveryStatsKey, total: 0, required: 0, unknown: 0};
+                stats.total++;
+                if (item.xWingRequired === true) stats.required++;
+                if (typeof item.xWingRequired !== 'boolean') stats.unknown++;
+                store.put(stats);
+              };
+            });
+          },
+          deliveryStats() {
+            return transaction('readonly', (store, done) => {
+              const request = store.get(deliveryStatsKey);
+              request.onsuccess = () => {
+                const {total = 0, required = 0, unknown = 0} = request.result ?? {};
+                done({total, required, unknown});
+              };
+            });
+          },
           claim(level, current) {
             return transaction('readwrite', (store, done) => {
               const request = store.index('level').openCursor(level);
@@ -91,7 +114,7 @@ const SudokuReserve = (() => {
 
   function workerBatches(version) {
     let worker;
-    return ({level, seen, attempts}) => new Promise((resolve, reject) => {
+    return ({level, seen, attempts, targetXWing}) => new Promise((resolve, reject) => {
       worker ??= new Worker('./sudoku-worker.js');
       const finish = (callback, value) => {
         clearTimeout(timeout);
@@ -113,7 +136,7 @@ const SudokuReserve = (() => {
       worker.onerror = () => finish(reject, new Error('Puzzle worker could not run'));
       worker.onmessageerror = () => finish(reject, new Error('Puzzle worker returned an unreadable result'));
       try {
-        worker.postMessage({level, seen, attempts});
+        worker.postMessage({level, seen, attempts, targetXWing});
       } catch (error) {
         finish(reject, error);
       }
@@ -121,11 +144,12 @@ const SudokuReserve = (() => {
   }
 
   function create({levels, version, excluded, visible, store, runBatch = workerBatches(version),
-                   now = Date.now, schedule = setTimeout, cancel = clearTimeout}) {
+                   now = Date.now, schedule = setTimeout, cancel = clearTimeout, random = Math.random}) {
     const blocked = new Set(excluded);
     const attempted = new Map();
     const retryAt = new Map();
     let pending;
+    let difficultRefill;
     let timer;
     let busy = false;
 
@@ -144,6 +168,12 @@ const SudokuReserve = (() => {
       }, delay);
     }
 
+    async function enqueue(db, level, result) {
+      if (!result?.record) return false;
+      const [clues, answer] = result.record;
+      return !blocked.has(clues) && await db.add({clues, answer, level, version, xWingRequired: result.xWingRequired});
+    }
+
     async function pump() {
       busy = true;
       let next;
@@ -154,11 +184,18 @@ const SudokuReserve = (() => {
         if (request && !request.current()) finish(request, 'cancelled');
         if (pending) {
           const requested = pending;
-          const item = await db.claim(requested.level, () => pending === requested && visible() && requested.current());
+          const current = () => pending === requested && visible() && requested.current();
+          let item = await db.claim(requested.level, current);
+          if (!item && current() && requested.level === 'difficult' && difficultRefill?.fallback) {
+            await enqueue(db, 'difficult', difficultRefill.fallback);
+            difficultRefill = undefined;
+            item = await db.claim(requested.level, current);
+          }
           if (item) {
             if (pending === requested && requested.current() && visible() && requested.accept([item.clues, item.answer])) {
               blocked.add(item.clues);
               finish(requested, 'ready');
+              if (requested.level === 'difficult') await db.recordDelivery(item).catch(() => {});
             } else {
               await db.add(item, true);
               if (visible() || pending !== requested || !requested.current()) {
@@ -174,6 +211,7 @@ const SudokuReserve = (() => {
         for (const level of levels) {
           if (!deficits.includes(level)) attempted.delete(level);
         }
+        if (!deficits.includes('difficult')) difficultRefill = undefined;
         const time = now();
         if (pending && (retryAt.get(pending.level) ?? 0) > time) finish(pending, 'exhausted');
         const preferred = pending?.level;
@@ -188,15 +226,26 @@ const SudokuReserve = (() => {
         if (!visible()) return;
         const used = attempted.get(level) ?? 0;
         const attempts = Math.min(batchSize, attemptLimit - used);
+        const difficult = level === 'difficult';
+        const background = pending?.level !== level;
+        if (difficult && background && !difficultRefill) {
+          difficultRefill = {target: random() < xWingRefillShare};
+        }
+        const targetXWing = difficult && background && difficultRefill.target;
         const seen = [...blocked, ...queued.map(item => item.clues)];
-        const result = await runBatch({level, seen, attempts});
+        if (difficultRefill?.fallback) seen.push(difficultRefill.fallback.record[0]);
+        const result = await runBatch({level, seen, attempts, targetXWing});
         if (!Number.isInteger(result.used) || result.used < 1 || result.used > attempts) throw new Error('Invalid worker attempt count');
         const total = used + result.used;
-        let accepted = false;
-        if (result.record) {
-          const [clues, answer] = result.record;
-          if (!blocked.has(clues)) accepted = await db.add({clues, answer, level, version});
-        }
+        if (targetXWing && result.fallback) difficultRefill.fallback ??= result.fallback;
+
+        // A foreground request can arrive while an X-Wing batch is still running.
+        const waiting = visible() && difficult && pending?.level === level && pending.current();
+        const fallback = targetXWing ? difficultRefill.fallback : null;
+        let offered = waiting && fallback ? fallback : result;
+        if (!offered.record && total === attemptLimit) offered = fallback ?? result;
+        const accepted = await enqueue(db, level, offered);
+        if (difficult && (accepted || total === attemptLimit)) difficultRefill = undefined;
         if (total === attemptLimit) {
           retryAt.set(level, now() + cooldown);
           attempted.delete(level);

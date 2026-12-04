@@ -433,5 +433,15 @@ const SudokuGenerator = (() => {
     return null;
   }
 
-  return {search, logicalSolve, findLogicalStep, generate, maxAttempts, levels: Object.freeze([...levels]), validationVersion: 3};
+  const withoutXWing = techniques.map(technique => technique.name).filter(name => name !== 'x-wing');
+
+  function requiresXWing([clues, answer], expired = () => false) {
+    const full = logicalSolve(clues, {expired});
+    if (!full.solved || full.answer !== answer || expired()) return null;
+    if (!full.steps.some(step => step.technique === 'x-wing')) return false;
+    const alternate = logicalSolve(clues, {recordSteps: false, techniqueNames: withoutXWing, expired});
+    return expired() ? null : !alternate.solved;
+  }
+
+  return {search, logicalSolve, findLogicalStep, generate, requiresXWing, maxAttempts, levels: Object.freeze([...levels]), validationVersion: 3};
 })();
