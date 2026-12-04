@@ -131,16 +131,93 @@ const SudokuGenerator = (() => {
     }
   }
 
+  function* subsets(values, count, from = 0, prefix = []) {
+    if (!count) {
+      yield prefix;
+      return;
+    }
+    for (let i = from; i <= values.length - count; i++) {
+      yield* subsets(values, count - 1, i + 1, [...prefix, values[i]]);
+    }
+  }
+
+  function nakedTriple(candidates) {
+    for (const [unit, indices] of units.entries()) {
+      const eligible = indices.filter(index => bitCount[candidates[index]] >= 2 && bitCount[candidates[index]] <= 3);
+      for (const source of subsets(eligible, 3)) {
+        const mask = candidates[source[0]] | candidates[source[1]] | candidates[source[2]];
+        if (bitCount[mask] !== 3) continue;
+        const cells = indices.filter(index => !source.includes(index) && (candidates[index] & mask));
+        if (cells.length && cells.every(index => candidates[index] & ~mask)) return {cells, mask, source, unit};
+      }
+    }
+  }
+
+  function hiddenSubset(candidates, count) {
+    for (const [unit, indices] of units.entries()) {
+      const positions = Array(10).fill(0);
+      for (const [offset, index] of indices.entries()) {
+        for (let bits = candidates[index]; bits; bits &= bits - 1) {
+          positions[Math.log2(bits & -bits)] |= 1 << (offset + 1);
+        }
+      }
+      const eligible = digits.filter(digit => bitCount[positions[digit]] >= 2 && bitCount[positions[digit]] <= count);
+      for (const relevant of subsets(eligible, count)) {
+        let locations = 0;
+        let keep = 0;
+        for (const digit of relevant) {
+          locations |= positions[digit];
+          keep |= 1 << digit;
+        }
+        if (bitCount[locations] !== count) continue;
+        const source = indices.filter((_, offset) => locations & (1 << (offset + 1)));
+        const mask = allDigits & ~keep;
+        const cells = source.filter(index => candidates[index] & mask);
+        if (cells.length) return {cells, mask, source, unit, keep};
+      }
+    }
+  }
+
   const techniques = [
     {name: 'naked single', level: 'easy', find: nakedSingle},
     {name: 'hidden single', level: 'moderate', find: hiddenSingle},
     {name: 'locked candidates', level: 'difficult', find: lockedCandidates},
     {name: 'naked pair', level: 'difficult', find: nakedPair},
+    {name: 'hidden pair', level: 'difficult', find: candidates => hiddenSubset(candidates, 2)},
+    {name: 'naked triple', level: 'difficult', find: nakedTriple},
+    {name: 'hidden triple', level: 'difficult', find: candidates => hiddenSubset(candidates, 3)},
   ];
   const levels = ['easy', 'moderate', 'difficult'];
 
-  // Steps carry cell and unit information for future teaching hints.
-  function logicalSolve(clues) {
+  function nextStep(candidates, enabled) {
+    for (const technique of enabled) {
+      const action = technique.find(candidates);
+      if (action) return {...action, technique: technique.name, level: technique.level};
+    }
+  }
+
+  function describeStep(step, masks) {
+    const placement = 'digit' in step;
+    const mask = placement ? 1 << step.digit : step.mask;
+    return {
+      technique: step.technique,
+      level: step.level,
+      participatingCells: placement ? [step.cell] : step.source,
+      candidates: digits.filter(digit => (step.keep ?? mask) & (1 << digit)),
+      // Units 0–8 are rows, 9–17 columns, and 18–26 boxes; indices are zero-based.
+      regions: placement ? cellUnits[step.cell].slice() : [step.unit, ...(step.target === undefined ? [] : [step.target])],
+      eliminations: (placement ? peers[step.cell] : step.cells).filter(cell => masks[cell] & mask)
+        .map(cell => ({cell, candidates: digits.filter(digit => (masks[cell] & mask) & (1 << digit))})),
+      ...(placement ? {placement: {cell: step.cell, digit: step.digit}} : {}),
+    };
+  }
+
+  function findLogicalStep(masks, techniqueName) {
+    const step = nextStep(masks, techniques.filter(technique => !techniqueName || technique.name === techniqueName));
+    if (step) return describeStep(step, masks);
+  }
+
+  function logicalSolve(clues, {recordSteps = true, techniqueNames, expired = () => false} = {}) {
     const grid = Array.from(clues, Number);
     if (grid.length !== cellCount || grid.some((digit, index) =>
       !Number.isInteger(digit) || digit < 0 || digit > 9 ||
@@ -153,17 +230,12 @@ const SudokuGenerator = (() => {
     });
     let level = 'easy';
     const steps = [];
+    const enabled = techniqueNames ? techniques.filter(technique => techniqueNames.includes(technique.name)) : techniques;
     while (grid.includes(0)) {
-      let step;
-      for (const technique of techniques) {
-        const action = technique.find(candidates);
-        if (action) {
-          step = {...action, technique: technique.name, level: technique.level};
-          break;
-        }
-      }
+      if (expired() || grid.some((digit, index) => !digit && !candidates[index])) return {solved: false, steps};
+      const step = nextStep(candidates, enabled);
       if (!step) return {solved: false, steps};
-      steps.push(step);
+      if (recordSteps) steps.push(describeStep(step, candidates));
       if (levels.indexOf(step.level) > levels.indexOf(level)) level = step.level;
       if ('digit' in step) {
         grid[step.cell] = step.digit;
@@ -201,7 +273,7 @@ const SudokuGenerator = (() => {
         if (--clueCount > maxClues) continue;
         const clues = grid.join('');
         if (!seen.has(clues)) {
-          const rating = logicalSolve(clues);
+          const rating = logicalSolve(clues, {recordSteps: false, expired});
           if (rating.solved && rating.level === level && rating.answer === answer) return [clues, answer];
         }
         if (clueCount === minClues) break;
@@ -210,5 +282,5 @@ const SudokuGenerator = (() => {
     return null;
   }
 
-  return {search, logicalSolve, generate, maxAttempts, levels: Object.freeze([...levels]), validationVersion: 1};
+  return {search, logicalSolve, findLogicalStep, generate, maxAttempts, levels: Object.freeze([...levels]), validationVersion: 2};
 })();

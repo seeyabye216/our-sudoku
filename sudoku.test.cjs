@@ -244,11 +244,15 @@ test('100 generated puzzles per level are unique, varied, and logically solvable
   const patterns = new Set();
   const answers = new Set();
   const random = seededRandom(82736);
+  const previousTechniques = ['naked single', 'hidden single', 'locked candidates', 'naked pair'];
+  const addedTechniques = ['hidden pair', 'naked triple', 'hidden triple'];
+  const usage = Object.fromEntries(addedTechniques.map(name => [name, 0]));
+  let requireNewTechnique = 0;
   for (const level of ['easy', 'moderate', 'difficult']) {
     const elapsed = [];
     for (let index = 0; index < 100; index++) {
       const start = performance.now();
-      const record = generator.generate(level, seen, { random });
+      const record = generator.generate(level, seen, { random, attempts: 72 });
       elapsed.push(performance.now() - start);
       assert.ok(record, `Could not generate ${level} puzzle ${index + 1}`);
       const [clues, answer] = record;
@@ -269,11 +273,22 @@ test('100 generated puzzles per level are unique, varied, and logically solvable
       const techniques = new Set(logic.steps.map(step => step.technique));
       if (level === 'easy') assert.deepEqual([...techniques], ['naked single']);
       if (level === 'moderate') assert.ok(techniques.has('hidden single'));
-      if (level === 'difficult') assert.ok(techniques.has('locked candidates') || techniques.has('naked pair'));
+      if (level === 'difficult') {
+        assert.ok([...previousTechniques.slice(2), ...addedTechniques].some(name => techniques.has(name)));
+        for (const name of addedTechniques) if (techniques.has(name)) usage[name]++;
+        if (!generator.logicalSolve(clues, { techniqueNames: previousTechniques }).solved) requireNewTechnique++;
+      }
+      for (const step of logic.steps) {
+        assert.ok(step.participatingCells.length && step.candidates.length && step.regions.length);
+        if (step.placement) assert.equal(step.placement.digit, Number(answer[step.placement.cell]));
+        for (const removal of step.eliminations) assert.ok(!removal.candidates.includes(Number(answer[removal.cell])));
+      }
     }
     elapsed.sort((a, b) => a - b);
     t.diagnostic(`${level}: median ${elapsed[49].toFixed(1)} ms, p95 ${elapsed[94].toFixed(1)} ms, max ${elapsed[99].toFixed(1)} ms`);
   }
+  assert.ok(requireNewTechnique > 0);
+  t.diagnostic(`Difficult: ${requireNewTechnique}/100 stalled with the previous techniques; usage ${JSON.stringify(usage)}`);
   // Given the same random choices, an already-played result is skipped.
   const first = generator.generate('easy', new Set(), { random: seededRandom(1) });
   const next = generator.generate('easy', new Set([first[0]]), { random: seededRandom(1) });
@@ -321,4 +336,21 @@ test('a failed reserve request keeps the current game and reports the failure', 
   assert.deepEqual(game.state(), before);
   assert.equal(game.node('difficulty').value, before.difficulty);
   assert.match(game.node('status').textContent, /current puzzle was kept/);
+});
+
+test('seeded Difficult generation can require each of the three new techniques', () => {
+  const generator = vm.runInNewContext(generatorScript + '\nSudokuGenerator');
+  const witnesses = [[193, 'hidden pair'], [547, 'naked triple'], [1321, 'hidden triple']];
+  for (const [seed, required] of witnesses) {
+    const record = generator.generate('difficult', new Set(), { random: seededRandom(seed), attempts: 72 });
+    assert.ok(record, `No puzzle for seed ${seed}`);
+    const [clues, answer] = record;
+    assert.deepEqual(enumerate(clues), [answer]);
+    const solved = generator.logicalSolve(clues);
+    assert.equal(solved.answer, answer);
+    assert.ok(solved.steps.some(step => step.technique === required));
+    const alternatives = ['naked single', 'hidden single', 'locked candidates', 'naked pair',
+      'hidden pair', 'naked triple', 'hidden triple'].filter(name => name !== required);
+    assert.equal(generator.logicalSolve(clues, { techniqueNames: alternatives }).solved, false, required);
+  }
 });
