@@ -22,10 +22,11 @@ function element() {
   };
 }
 
-function openGame(saved, storage = new Map()) {
+function openGame(saved, storage = new Map(), failure = false) {
   const nodes = new Map();
   if (saved) storage.set(saveKey, JSON.stringify(saved));
   const document = {
+    addEventListener() {},
     createElement: element,
     getElementById(id) {
       if (!nodes.has(id)) nodes.set(id, element());
@@ -40,6 +41,22 @@ function openGame(saved, storage = new Map()) {
   });
   const run = code => vm.runInContext(code, context);
   run(generatorScript);
+  const generator = run('SudokuGenerator');
+  const random = seededRandom(1);
+  context.SudokuReserve = {
+    openStore: async () => ({ initialize() {} }),
+    create: ({ excluded }) => ({
+      wake() {},
+      async request(level, current, accept) {
+        if (failure) return 'exhausted';
+        const record = generator.generate(level, excluded, {random, attempts: 72});
+        if (!current()) return 'cancelled';
+        if (!record || !accept(record)) return 'unavailable';
+        excluded.add(record[0]);
+        return 'ready';
+      },
+    }),
+  };
   run(script);
   const node = id => nodes.get(id);
   return {
@@ -266,6 +283,7 @@ test('100 generated puzzles per level are unique, varied, and logically solvable
 test('generated progress and played-puzzle history survive closing and reopening', async () => {
   const storage = new Map();
   const game = openGame(undefined, storage);
+  await Promise.resolve();
   const first = game.state();
   assert.equal(first.generated, true);
   const mutable = Array.from(first.puzzle).flatMap((digit, index) => digit === '0' ? [index] : []);
@@ -288,13 +306,18 @@ test('generated progress and played-puzzle history survive closing and reopening
   assert.equal(reopened.state().generated, true);
 });
 
-test('bounded failure keeps the current game and reports that generation failed', async () => {
-  const game = openGame();
+test('known Difficult seed exhausts the original 18-attempt budget', () => {
+  const generator = vm.runInNewContext(generatorScript + '\nSudokuGenerator');
+  assert.equal(generator.generate('difficult', new Set(), {random: seededRandom(250)}), null);
+  assert.ok(generator.generate('difficult', new Set(), {random: seededRandom(1)}));
+});
+
+test('a failed reserve request keeps the current game and reports the failure', async () => {
+  const [clues] = openGame().run('pool.easy[0]');
+  const game = openGame(fixture('easy', openGame().run('pool.easy[0]'), Array.from(clues, Number)), new Map(), true);
   const before = game.state();
-  game.run('let attempts = 0; SudokuGenerator.generate = () => { attempts++; return null; };');
   game.node('difficulty').value = 'difficult';
   await game.node('difficulty').onchange();
-  assert.equal(game.run('attempts'), game.run('SudokuGenerator.maxAttempts'));
   assert.deepEqual(game.state(), before);
   assert.equal(game.node('difficulty').value, before.difficulty);
   assert.match(game.node('status').textContent, /current puzzle was kept/);

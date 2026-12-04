@@ -30,7 +30,7 @@ const SudokuGenerator = (() => {
   }
 
   // An exhausted search never establishes uniqueness, even if it found one answer.
-  function search(grid, limit = 1, {random, nodeLimit = Infinity} = {}) {
+  function search(grid, limit = 1, {random, nodeLimit = Infinity, expired = () => false} = {}) {
     const working = [...grid];
     const used = Array(27).fill(0);
     let count = 0;
@@ -48,7 +48,7 @@ const SudokuGenerator = (() => {
     }
 
     function visit() {
-      if (++visited > nodeLimit) {
+      if (++visited > nodeLimit || (visited % 64 === 1 && expired())) {
         exhausted = true;
         return;
       }
@@ -180,19 +180,20 @@ const SudokuGenerator = (() => {
   const clueRanges = {easy: [33, 40], moderate: [26, 35], difficult: [23, 32]};
   const maxAttempts = 18;
 
-  function generate(level, seen, {random = Math.random, attempts = maxAttempts} = {}) {
+  function generate(level, seen, {random = Math.random, attempts = maxAttempts, expired = () => false} = {}) {
     if (!Object.hasOwn(clueRanges, level)) return null;
     const [minClues, maxClues] = clueRanges[level];
     const nodeLimit = 12000;
-    for (let attempt = 0; attempt < attempts; attempt++) {
-      const {answer} = search(Array(cellCount).fill(0), 1, {random, nodeLimit});
+    for (let attempt = 0; attempt < attempts && !expired(); attempt++) {
+      const {answer} = search(Array(cellCount).fill(0), 1, {random, nodeLimit, expired});
       if (!answer) continue;
       const grid = Array.from(answer, Number);
       let clueCount = cellCount;
       for (const index of shuffle([...cells], random)) {
+        if (expired()) return null;
         const digit = grid[index];
         grid[index] = 0;
-        const result = search(grid, 2, {nodeLimit});
+        const result = search(grid, 2, {nodeLimit, expired});
         if (result.exhausted || result.count !== 1) {
           grid[index] = digit;
           continue;
@@ -209,5 +210,5 @@ const SudokuGenerator = (() => {
     return null;
   }
 
-  return {search, logicalSolve, generate, maxAttempts};
+  return {search, logicalSolve, generate, maxAttempts, levels: Object.freeze([...levels]), validationVersion: 1};
 })();

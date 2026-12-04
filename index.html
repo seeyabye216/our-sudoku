@@ -153,7 +153,7 @@ button, select { min-height: 44px; touch-action: manipulation; }
     <div class="label" id="final-label">Final numbers</div>
     <div class="digits" id="big"></div>
   </div>
-</div><div class="actions"><button id="erase">Erase</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="candidates">Fill pencil marks</button><button id="hint">Hint</button><button id="check">Check</button></div><div class="status" id="status" aria-live="polite">Tap a square first, or select a number to use it on multiple squares. Tap the highlighted number again to clear it.</div><div class="footer">Pencil marks are optional. Entering a large number automatically erases affected pencil marks. Progress is saved in this browser on this device. This is a prototype, not the final game.</div></section></main><script src="sudoku-generator.js"></script><script>
+</div><div class="actions"><button id="erase">Erase</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="candidates">Fill pencil marks</button><button id="hint">Hint</button><button id="check">Check</button></div><div class="status" id="status" aria-live="polite">Tap a square first, or select a number to use it on multiple squares. Tap the highlighted number again to clear it.</div><div class="footer">Pencil marks are optional. Entering a large number automatically erases affected pencil marks. Progress is saved in this browser on this device. This is a prototype, not the final game.</div></section></main><script src="sudoku-generator.js"></script><script src="sudoku-reserve.js"></script><script>
 const puzzles = {
   easy: [
     ['530070000600195000098000060800060003400803001700020006060000280000419005000080079',
@@ -199,6 +199,7 @@ let squareFirst = false;
 let completionAcknowledged = false;
 let generated = false;
 let generationRequest = 0;
+let gameRevision = 0;
 const playedKey = 'our-sudoku-played-v1';
 const playedPuzzles = new Set([...Object.values(puzzles).flat(), ...Object.values(legacyPuzzles).flat()]
   .map(([clues]) => clues));
@@ -237,14 +238,21 @@ function rememberPuzzle(clues) {
 
 const saveKey = 'our-sudoku-v1';
 
+function persistGame(state) {
+  try {
+    const serialized = JSON.stringify(state);
+    if (localStorage.getItem(saveKey) !== serialized) localStorage.setItem(saveKey, serialized);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
 function save() {
   const state = {puzzle, solution, entries, notes, difficulty};
   if (completionAcknowledged) state.completionAcknowledged = true;
   if (generated) state.generated = true;
-  try {
-    const serialized = JSON.stringify(state);
-    if (localStorage.getItem(saveKey) !== serialized) localStorage.setItem(saveKey, serialized);
-  } catch (error) {}
+  persistGame(state);
 }
 function commit(){history.push(snapshot());if(history.length>150)history.shift();future=[]}function candidates(i){if(entries[i])return [];let used=new Set(entries.filter((x,j)=>x&&peers(i,j)));return [1,2,3,4,5,6,7,8,9].filter(n=>!used.has(n))}
 
@@ -317,7 +325,10 @@ function render(persist = false, blinkCompletions = true) {
   $('undo').disabled = !history.length;
   $('redo').disabled = !future.length;
   updateCompletion();
-  if (persist) save();
+  if (persist) {
+    gameRevision++;
+    save();
+  }
 }
 
 function blinkDigit(digit) {
@@ -346,6 +357,7 @@ function updateCompletion() {
 
 $('solved-ok').onclick = () => {
   completionAcknowledged = true;
+  gameRevision++;
   $('solved-dialog').close();
   $('board').children[selected]?.focus({preventScroll: true});
   save();
@@ -453,23 +465,32 @@ for (const [id, pencil] of [['big', false], ['small', true]]) {
     $(id).append(button);
   }
 }
+let reserve;
+
 async function requestPuzzle() {
   const level = $('difficulty').value;
   const request = ++generationRequest;
-  $('status').textContent = 'Generating a new puzzle…';
-  for (let attempt = 0; attempt < SudokuGenerator.maxAttempts; attempt++) {
-    // Yield between attempts so the browser can paint and accept another selection.
-    await new Promise(resolve => setTimeout(resolve, 0));
-    if (request !== generationRequest) return;
-    refreshPlayedPuzzles();
-    const record = SudokuGenerator.generate(level, playedPuzzles, {attempts: 1});
-    if (record) {
-      start(level, record, true);
-      return;
-    }
-  }
+  const revision = gameRevision;
+  const current = () => request === generationRequest && revision === gameRevision;
+  $('status').textContent = 'Looking for a new puzzle…';
+  const outcome = await reserve.request(level, current, ([clues, answer]) => {
+    const next = {
+      puzzle: clues, solution: answer, entries: Array.from(clues, Number),
+      notes: Array.from({length: 81}, () => []), difficulty: level, generated: true
+    };
+    if (!persistGame(next)) return false;
+    start(level, [clues, answer], true);
+    return true;
+  });
+  if (request !== generationRequest || outcome === 'ready') return;
   $('difficulty').value = difficulty;
-  $('status').textContent = 'Could not generate a new puzzle at that difficulty. Your current puzzle was kept. Try again.';
+  if (revision !== gameRevision) {
+    if ($('status').textContent === 'Looking for a new puzzle…') $('status').textContent = 'Your current puzzle was kept.';
+    return;
+  }
+  $('status').textContent = outcome === 'exhausted'
+    ? 'Could not generate a new puzzle at that difficulty. Your current puzzle was kept. Try again shortly.'
+    : 'A new puzzle could not be loaded. Your current puzzle was kept.';
 }
 
 $('new').onclick = requestPuzzle;
@@ -530,14 +551,27 @@ let savedGame;
 try {
   savedGame = JSON.parse(localStorage.getItem(saveKey));
 } catch (error) {}
-if (!restoreGame(savedGame)) {
-  refreshPlayedPuzzles();
-  const record = SudokuGenerator.generate('moderate', playedPuzzles);
-  if (record) {
-    start('moderate', record, true);
-  } else {
-    start('moderate', pool.moderate[0]);
-    $('status').textContent = 'Could not generate a new puzzle. A built-in Moderate puzzle is shown. Tap New puzzle to try again.';
-  }
+const hasSavedGame = restoreGame(savedGame);
+if (!hasSavedGame) {
+  start('moderate', pool.moderate[0]);
 }
+
+refreshPlayedPuzzles();
+playedPuzzles.add(puzzle);
+const reserveStore = SudokuReserve.openStore(globalThis.indexedDB, SudokuGenerator.validationVersion)
+  .then(async store => {
+    await store.initialize(playedPuzzles);
+    return store;
+  });
+void reserveStore.catch(() => {}); // The reserve reports storage errors to pending requests.
+reserve = SudokuReserve.create({
+  levels: SudokuGenerator.levels,
+  version: SudokuGenerator.validationVersion,
+  excluded: playedPuzzles,
+  visible: () => !document.hidden,
+  store: reserveStore
+});
+document.addEventListener('visibilitychange', () => reserve.wake());
+if (hasSavedGame) reserve.wake();
+else void requestPuzzle();
 </script></body></html>
