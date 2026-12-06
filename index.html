@@ -186,7 +186,7 @@ button, select { min-height: 44px; touch-action: manipulation; }
     <div class="label" id="final-label">Final numbers</div>
     <div class="digits" id="big"></div>
   </div>
-</div><div class="actions"><button id="erase">Erase</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="candidates">Fill pencil marks</button><button id="hint">Hint</button><button id="check">Check</button></div><div class="status" id="status" aria-live="polite">Tap a square first, or select a number to use it on multiple squares. Tap the highlighted number again to clear it.</div><div class="footer">Pencil marks are optional. Entering a large number automatically erases affected pencil marks. Progress is saved in this browser on this device. This is a prototype, not the final game.</div>
+</div><div class="actions"><button id="erase">Erase</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="candidates">Fill pencil marks</button><button id="hint">Hint</button><button id="pencil">Pencil</button></div><div class="status" id="status" aria-live="polite">Tap a square first, or select a number to use it on multiple squares. Tap the highlighted number again to clear it.</div><div class="footer">Pencil marks are optional. Entering a large number automatically erases affected pencil marks. Progress is saved in this browser on this device. This is a prototype, not the final game.</div>
 <section id="lesson-panel" class="lesson" aria-labelledby="lesson-title" hidden>
   <div id="lesson-progress" class="lesson-progress"></div>
   <h2 id="lesson-title" tabindex="-1"></h2>
@@ -686,16 +686,11 @@ document.addEventListener('keydown', event => {
 });
 if (typeof ResizeObserver !== 'undefined') new ResizeObserver(positionLessonRectangle).observe(board);
 
-$('check').onclick = () => {
-  if (!obeysRules(puzzle, entries)) {
-    $('status').textContent = 'Check the conflicting numbers. A digit may appear only once per row, column, and box.';
-  } else if (!entries.includes(0)) {
-    $('status').textContent = 'This grid is a valid solution.';
-  } else if (SudokuGenerator.search(entries).count) {
-    $('status').textContent = 'The current entries can be completed.';
-  } else {
-    $('status').textContent = 'There is no valid completion with these entries. Review your recent moves.';
-  }
+$('pencil').onclick = () => {
+  if (!activeNumber) return;
+  activeNumber = {digit: activeNumber.digit, pencil: !activeNumber.pencil};
+  squareFirst = false;
+  render();
 };
 
 function restoreGame(saved) {

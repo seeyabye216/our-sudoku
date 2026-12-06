@@ -155,29 +155,32 @@ test('an incorrect full grid does not complete; correcting the final entry does'
   assert.ok(reopened.node('solved-dialog').open);
 });
 
-test('Check distinguishes direct conflicts, dead ends, and extendible entries', () => {
-  const record = openGame().run('pool.moderate[0]');
-  const game = openGame(fixture('moderate', record, Array.from(record[0], Number)));
-  const clues = Array.from(record[0], Number);
-  const index = clues.findIndex((digit, cell) => !digit &&
-    game.run(`puzzle[${cell}] === '0' && candidates(${cell}).some(digit => digit !== Number(solution[${cell}]))`));
-  assert.ok(index >= 0);
-  const wrong = game.run(`candidates(${index}).find(digit => digit !== Number(solution[${index}]))`);
-  const conflicting = Number(record[0].slice(Math.floor(index / 9) * 9, Math.floor(index / 9) * 9 + 9).match(/[1-9]/)[0]);
-  game.click('check');
-  assert.match(game.node('status').textContent, /can be completed/);
-  game.cell(index);
-  game.digit(wrong);
-  game.click('check');
-  assert.match(game.node('status').textContent, /no valid completion/);
-  game.digit(wrong);
-  game.cell(index);
-  game.digit(conflicting);
-  game.click('check');
-  assert.match(game.node('status').textContent, /conflicting numbers/);
+test('Pencil switches all nine active digits without editing the game or history', () => {
+  const game = openGame();
+  game.click('candidates');
+  game.click('erase');
+  game.click('undo');
+  const baseline = game.run('JSON.stringify({entries, notes, history, future, gameRevision})');
+  const saved = game.state();
+
+  game.click('pencil');
+  assert.equal(game.run('activeNumber'), null);
+  for (let digit = 1; digit <= 9; digit++) {
+    game.digit(digit);
+    for (const pencil of [true, false]) {
+      // A single-cell Hint can arm square-first entry while a digit is active.
+      game.run('squareFirst = true');
+      game.click('pencil');
+      assert.equal(game.run('activeNumber.digit'), digit);
+      assert.equal(game.run('activeNumber.pencil'), pencil);
+      assert.equal(game.run('squareFirst'), false);
+      assert.equal(game.run('JSON.stringify({entries, notes, history, future, gameRevision})'), baseline);
+      assert.deepEqual(game.state(), saved);
+    }
+  }
 });
 
-test('legacy alternate entries can pass Check and complete through the normal input flow', async () => {
+test('legacy alternate entries can complete through the normal input flow', async () => {
   const record = openGame().run('legacyPuzzles.difficult[0]');
   const entries = Array.from(difficultAlternate, Number);
   const index = record[0].indexOf('0');
@@ -189,13 +192,9 @@ test('legacy alternate entries can pass Check and complete through the normal in
   const game = openGame(saved);
   assert.deepEqual(game.state(), { ...saved, solution: record[1] });
   assert.ok(!game.node('solved-dialog').open);
-  game.click('check');
-  assert.match(game.node('status').textContent, /can be completed/);
   game.cell(index);
   game.digit(last);
   assert.ok(game.node('solved-dialog').open);
-  game.click('check');
-  assert.match(game.node('status').textContent, /valid solution/);
   game.click('reset');
   assert.deepEqual(game.state().entries, Array.from(record[0], Number));
   assert.ok(!game.node('solved-dialog').open);
