@@ -92,6 +92,38 @@ button, select { min-height: 44px; touch-action: manipulation; }
   font-weight: 700;
 }
 .controls { max-width: 620px; margin-inline: auto; }
+/* Teaching overlays leave the board and control dimensions in place. */
+.controls { position: relative; }
+.lesson {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  padding: 16px;
+  border: 1px solid #b8c5ce;
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 5px 18px #24334224;
+}
+.lesson h2 { margin: 0 0 8px; font-size: 23px; }
+.lesson p { margin: 8px 0 12px; color: #243342; font-size: 16px; line-height: 1.45; }
+.lesson-progress { font-size: 14px; font-weight: 700; color: #1c637c; }
+.lesson-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.lesson-actions button { font-weight: 650; }
+.lesson-primary { background: #1c637c; color: white; border-color: #1c637c; }
+.board .lesson-line { background: #e7eff8; }
+.board .lesson-corner { background: #fff0b3; }
+.board .lesson-target { background: #f7c6c7; }
+.lesson-rectangle {
+  position: absolute;
+  z-index: 1;
+  border: 2px dashed #856116;
+  border-radius: 4px;
+  pointer-events: none;
+}
+.note-row .lesson-true { color: #126439; background: #d4f2da; outline: 2px solid #25844e; border-radius: 2px; }
+.note-row .lesson-dim { opacity: 0.3; }
+.note-row .lesson-remove { color: #951e29; text-decoration: line-through 2px; }
+
 .number-pads {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -140,6 +172,7 @@ button, select { min-height: 44px; touch-action: manipulation; }
 }
 </style></head><body><main><header><h1>Our Sudoku <span style="font-size:13px;font-weight:400">Prototype 1</span></h1><p>A first playable version for your iPad. No account or installation required.</p></header><div class="bar"><label>Difficulty <select id="difficulty"><option value="easy">Easy</option><option value="moderate" selected>Moderate</option><option value="difficult">Difficult</option></select></label><button id="new">New puzzle</button><button id="reset">Restart puzzle</button></div><div class="board-area">
   <div id="board" class="board" role="grid" aria-label="Sudoku board"></div>
+  <div id="lesson-rectangle" class="lesson-rectangle" aria-hidden="true" hidden></div>
   <dialog id="solved-dialog" class="solved-dialog" aria-labelledby="solved-title">
     <h2 id="solved-title">Puzzle solved!</h2>
     <button id="solved-ok" type="button" autofocus>OK</button>
@@ -153,7 +186,22 @@ button, select { min-height: 44px; touch-action: manipulation; }
     <div class="label" id="final-label">Final numbers</div>
     <div class="digits" id="big"></div>
   </div>
-</div><div class="actions"><button id="erase">Erase</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="candidates">Fill pencil marks</button><button id="hint">Hint</button><button id="check">Check</button></div><div class="status" id="status" aria-live="polite">Tap a square first, or select a number to use it on multiple squares. Tap the highlighted number again to clear it.</div><div class="footer">Pencil marks are optional. Entering a large number automatically erases affected pencil marks. Progress is saved in this browser on this device. This is a prototype, not the final game.</div></section></main><script src="sudoku-generator.js"></script><script src="sudoku-reserve.js"></script><script>
+</div><div class="actions"><button id="erase">Erase</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="candidates">Fill pencil marks</button><button id="hint">Hint</button><button id="check">Check</button></div><div class="status" id="status" aria-live="polite">Tap a square first, or select a number to use it on multiple squares. Tap the highlighted number again to clear it.</div><div class="footer">Pencil marks are optional. Entering a large number automatically erases affected pencil marks. Progress is saved in this browser on this device. This is a prototype, not the final game.</div>
+<section id="lesson-panel" class="lesson" aria-labelledby="lesson-title" hidden>
+  <div id="lesson-progress" class="lesson-progress"></div>
+  <h2 id="lesson-title" tabindex="-1"></h2>
+  <div aria-live="polite">
+    <p id="lesson-explanation"></p>
+    <p id="lesson-detail"></p>
+  </div>
+  <p id="lesson-memory" hidden><strong>Find horizontally, erase vertically.<br>Find vertically, erase horizontally.</strong></p>
+  <div class="lesson-actions">
+    <button id="lesson-back" type="button">Back</button>
+    <button id="lesson-more" type="button" class="lesson-primary">More</button>
+    <button id="lesson-apply" type="button" class="lesson-primary" hidden>Apply Move</button>
+    <button id="lesson-close" type="button">Close</button>
+  </div>
+</section></section></main><script src="sudoku-generator.js"></script><script src="sudoku-reserve.js"></script><script src="sudoku-teaching.js"></script><script>
 const puzzles = {
   easy: [
     ['530070000600195000098000060800060003400803001700020006060000280000419005000080079',
@@ -270,7 +318,10 @@ const boardCells = Array.from({length: 81}, (_, index) => {
 const cellContents = [];
 const completedDigits = new Map();
 
+let activeLesson;
+
 function render(persist = false, blinkCompletions = true) {
+  if (activeLesson) closeLesson();
   const highlightedDigit = activeNumber?.digit;
   const conflictFreeCounts = Array(10).fill(0);
 
@@ -388,6 +439,7 @@ function renderNotes(marks) {
 }
 
 function selectSquare(index) {
+  if (activeLesson) return;
   selected = index;
   squareFirst = !activeNumber;
   render(activeNumber ? input(activeNumber) : false);
@@ -501,7 +553,140 @@ $('reset').onclick = () => {
     start(difficulty, [puzzle, solution], generated);
   }
 };
-$('erase').onclick=()=>{if(puzzle[selected]!=='0')return;commit();entries[selected]=0;notes[selected]=[];render(true)};$('undo').onclick=()=>{if(!history.length)return;future.push(snapshot());let s=history.pop();entries=s.entries;notes=s.notes;render(true)};$('redo').onclick=()=>{if(!future.length)return;history.push(snapshot());let s=future.pop();entries=s.entries;notes=s.notes;render(true)};$('candidates').onclick=()=>{commit();for(let i=0;i<81;i++)if(!entries[i])notes[i]=candidates(i);render(true);$('status').textContent='Pencil marks filled for empty squares.'};$('hint').onclick=()=>{let i=entries.findIndex((x,j)=>!x&&candidates(j).length===1);if(i<0){$('status').textContent='No naked single found. More advanced teaching hints are coming later.';return}selected=i;squareFirst=true;render();$('board').children[i].classList.add('hinted');$('status').textContent=`Look at row ${Math.floor(i/9)+1}, column ${i%9+1}: only ${candidates(i)[0]} is possible here, based on the numbers already placed.`};
+$('erase').onclick=()=>{if(puzzle[selected]!=='0')return;commit();entries[selected]=0;notes[selected]=[];render(true)};$('undo').onclick=()=>{if(!history.length)return;future.push(snapshot());let s=history.pop();entries=s.entries;notes=s.notes;render(true)};$('redo').onclick=()=>{if(!future.length)return;history.push(snapshot());let s=future.pop();entries=s.entries;notes=s.notes;render(true)};$('candidates').onclick=()=>{commit();for(let i=0;i<81;i++)if(!entries[i])notes[i]=candidates(i);render(true);$('status').textContent='Pencil marks filled for empty squares.'};$('hint').onclick = () => {
+  const index = entries.findIndex((digit, cell) => !digit && candidates(cell).length === 1);
+  if (index >= 0) {
+    selected = index;
+    squareFirst = true;
+    render();
+    boardCells[index].classList.add('hinted');
+    $('status').textContent = `Look at row ${Math.floor(index / 9) + 1}, column ${index % 9 + 1}: only ${candidates(index)[0]} is possible here, based on the numbers already placed.`;
+    return;
+  }
+  const move = SudokuTeaching.findXWing(entries, notes);
+  if (move) openLesson(move);
+  else $('status').textContent = 'No naked single or verified X-Wing found in the current pencil marks.';
+};
+
+const cellName = cell => `R${Math.floor(cell / 9) + 1}C${cell % 9 + 1}`;
+const unitName = unit => unit < 9 ? `row ${unit + 1}` : `column ${unit - 8}`;
+const lessonControls = '.number-pads, .actions, .status, .footer';
+const lessonCellClasses = ['lesson-line', 'lesson-corner', 'lesson-target'];
+const lessonNoteClasses = ['lesson-true', 'lesson-dim', 'lesson-remove'];
+
+function positionLessonRectangle() {
+  if (!activeLesson) return;
+  const bounds = board.parentElement.getBoundingClientRect();
+  const corners = activeLesson.move.xWing.corners.map(cell => boardCells[cell].getBoundingClientRect());
+  const left = Math.min(...corners.map(corner => corner.left)) - bounds.left + 3;
+  const top = Math.min(...corners.map(corner => corner.top)) - bounds.top + 3;
+  const rectangle = $('lesson-rectangle');
+  rectangle.style.left = `${left}px`;
+  rectangle.style.top = `${top}px`;
+  rectangle.style.width = `${Math.max(...corners.map(corner => corner.right)) - bounds.left - left - 3}px`;
+  rectangle.style.height = `${Math.max(...corners.map(corner => corner.bottom)) - bounds.top - top - 3}px`;
+}
+
+function clearLessonMarks() {
+  for (const cell of boardCells) {
+    cell.classList.remove(...lessonCellClasses);
+    for (const mark of cell.querySelectorAll('.note-row span')) mark.classList.remove(...lessonNoteClasses);
+  }
+}
+
+function renderLesson() {
+  const {move, page} = activeLesson;
+  const {corners, baseRegions, coverRegions, orientation} = move.xWing;
+  const digit = move.candidates[0];
+  const diagonals = [[corners[0], corners[3]], [corners[1], corners[2]]];
+  const illustration = page === 1 || page === 2;
+  const elimination = page === 3;
+  const trueCells = illustration ? diagonals[page - 1] : [];
+  const stage = elimination ? 3 : illustration ? 2 : 1;
+  const bases = baseRegions.map(unitName).join(' and ');
+  const covers = coverRegions.map(unitName).join(' and ');
+  const affected = elimination ? new Set(move.eliminations.map(({cell}) => cell)) : new Set();
+  clearLessonMarks();
+  for (const [index, cell] of boardCells.entries()) {
+    const corner = corners.includes(index);
+    cell.classList.toggle('lesson-line', SudokuTeaching.unitsAt(index).some(unit => move.regions.includes(unit)));
+    cell.classList.toggle('lesson-corner', corner);
+    cell.classList.toggle('lesson-target', affected.has(index));
+    for (const mark of cell.querySelectorAll('.note-row span')) {
+      if (Number(mark.textContent) !== digit) continue;
+      mark.classList.toggle('lesson-true', illustration && trueCells.includes(index));
+      mark.classList.toggle('lesson-dim', illustration && corner && !trueCells.includes(index));
+      mark.classList.toggle('lesson-remove', affected.has(index));
+    }
+  }
+
+  $('lesson-progress').textContent = `Stage ${stage} of 3${illustration ? ` · Diagonal ${page} of 2` : ''}`;
+  $('lesson-title').textContent = ['Recognize the X-Wing', 'Follow the diagonals', 'Follow the diagonals', 'See what you can erase'][page];
+  if (illustration) {
+    $('lesson-explanation').textContent = `Suppose ${digit} goes in the two green cells, ${trueCells.map(cellName).join(' and ')}. The other two corner candidates would be false.`;
+    $('lesson-detail').textContent = `This diagonal puts one ${digit} in each of ${covers}. The other diagonal does the same. These are possibilities only. Your puzzle stays as it is.`;
+  } else if (elimination) {
+    $('lesson-explanation').textContent = `Either diagonal supplies one ${digit} in each of ${covers}. Every other ${digit} pencil mark on those lines can be removed.`;
+    $('lesson-detail').textContent = `Remove only the crossed-out ${digit} in ${move.eliminations.map(({cell}) => cellName(cell)).join(', ')}. Apply the move or close the lesson and remove them yourself.`;
+  } else {
+    const direction = orientation === 'row' ? 'horizontal' : 'vertical';
+    $('lesson-explanation').textContent = `Look at the small ${digit} pencil marks. In ${bases}, ${digit} can only go in ${covers}.`;
+    $('lesson-detail').textContent = `The four possible cells, ${corners.map(cellName).join(', ')}, form a ${direction} X-Wing. Each of ${bases} must place one ${digit}, forcing the placements onto opposite corners.`;
+  }
+  $('lesson-memory').hidden = !illustration;
+  $('lesson-back').hidden = page === 0;
+  $('lesson-more').hidden = elimination;
+  $('lesson-more').textContent = page === 1 ? 'Next diagonal' : 'More';
+  $('lesson-apply').hidden = !elimination;
+  positionLessonRectangle();
+}
+
+function openLesson(move) {
+  generationRequest++;
+  $('difficulty').value = difficulty;
+  activeLesson = {move, page: 0, revision: gameRevision};
+  for (const control of document.querySelectorAll(lessonControls)) control.inert = true;
+  $('lesson-panel').hidden = false;
+  $('lesson-rectangle').hidden = false;
+  renderLesson();
+  $('lesson-title').focus({preventScroll: true});
+  const panel = $('lesson-panel');
+  if (panel.getBoundingClientRect().bottom > window.innerHeight) panel.scrollIntoView({block: 'nearest'});
+}
+
+function closeLesson(restoreFocus = false) {
+  activeLesson = undefined;
+  clearLessonMarks();
+  $('lesson-panel').hidden = true;
+  $('lesson-rectangle').hidden = true;
+  for (const control of document.querySelectorAll(lessonControls)) control.inert = false;
+  if (restoreFocus) $('hint').focus({preventScroll: true});
+}
+
+function turnLessonPage(offset) {
+  if (!activeLesson || activeLesson.page + offset < 0 || activeLesson.page + offset > 3) return;
+  activeLesson.page += offset;
+  renderLesson();
+  $('lesson-title').focus({preventScroll: true});
+}
+
+$('lesson-back').onclick = () => turnLessonPage(-1);
+$('lesson-more').onclick = () => turnLessonPage(1);
+$('lesson-close').onclick = () => closeLesson(true);
+$('lesson-apply').onclick = () => {
+  if (!activeLesson || activeLesson.page !== 3 || activeLesson.revision !== gameRevision) return;
+  const {eliminations} = activeLesson.move;
+  closeLesson(true);
+  commit();
+  for (const {cell, candidates} of eliminations) notes[cell] = notes[cell].filter(digit => !candidates.includes(digit));
+  render(true);
+  $('status').textContent = 'X-Wing pencil marks removed. Undo restores them together.';
+};
+document.addEventListener('keydown', event => {
+  if (activeLesson && event.key === 'Escape') closeLesson(true);
+});
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(positionLessonRectangle).observe(board);
+
 $('check').onclick = () => {
   if (!obeysRules(puzzle, entries)) {
     $('status').textContent = 'Check the conflicting numbers. A digit may appear only once per row, column, and box.';
