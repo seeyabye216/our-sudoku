@@ -568,8 +568,6 @@ $('erase').onclick=()=>{if(puzzle[selected]!=='0')return;commit();entries[select
   else $('status').textContent = 'No naked single or verified X-Wing found in the current pencil marks.';
 };
 
-const cellName = cell => `R${Math.floor(cell / 9) + 1}C${cell % 9 + 1}`;
-const unitName = unit => unit < 9 ? `row ${unit + 1}` : `column ${unit - 8}`;
 const lessonControls = '.number-pads, .actions, .status, .footer';
 const lessonCellClasses = ['lesson-line', 'lesson-corner', 'lesson-target'];
 const lessonNoteClasses = ['lesson-true', 'lesson-dim', 'lesson-remove'];
@@ -603,8 +601,10 @@ function renderLesson() {
   const elimination = page === 3;
   const trueCells = illustration ? diagonals[page - 1] : [];
   const stage = elimination ? 3 : illustration ? 2 : 1;
-  const bases = baseRegions.map(unitName).join(' and ');
-  const covers = coverRegions.map(unitName).join(' and ');
+  const baseLabel = orientation === 'row' ? 'rows' : 'columns';
+  const coverLabel = orientation === 'row' ? 'columns' : 'rows';
+  const bases = `${baseLabel} ${baseRegions.map(unit => unit % 9 + 1).join(' and ')}`;
+  const covers = `${coverLabel} ${coverRegions.map(unit => unit % 9 + 1).join(' and ')}`;
   const affected = elimination ? new Set(move.eliminations.map(({cell}) => cell)) : new Set();
   clearLessonMarks();
   for (const [index, cell] of boardCells.entries()) {
@@ -623,15 +623,14 @@ function renderLesson() {
   $('lesson-progress').textContent = `Stage ${stage} of 3${illustration ? ` · Diagonal ${page} of 2` : ''}`;
   $('lesson-title').textContent = ['Recognize the X-Wing', 'Follow the diagonals', 'Follow the diagonals', 'See what you can erase'][page];
   if (illustration) {
-    $('lesson-explanation').textContent = `Suppose ${digit} goes in the two green cells, ${trueCells.map(cellName).join(' and ')}. The other two corner candidates would be false.`;
-    $('lesson-detail').textContent = `This diagonal puts one ${digit} in each of ${covers}. The other diagonal does the same. These are possibilities only. Your puzzle stays as it is.`;
+    $('lesson-explanation').textContent = `The green ${digit}s show one possible arrangement.`;
+    $('lesson-detail').textContent = `Regardless of which diagonal contains the two ${digit}s, no cell outside the four corners in ${covers} can contain a ${digit}.`;
   } else if (elimination) {
-    $('lesson-explanation').textContent = `Either diagonal supplies one ${digit} in each of ${covers}. Every other ${digit} pencil mark on those lines can be removed.`;
-    $('lesson-detail').textContent = `Remove only the crossed-out ${digit} in ${move.eliminations.map(({cell}) => cellName(cell)).join(', ')}. Apply the move or close the lesson and remove them yourself.`;
+    $('lesson-explanation').textContent = `Erase the crossed-out ${digit}s in the pink cells. Leave the four yellow corners unchanged.`;
+    $('lesson-detail').textContent = 'Tap Apply Move or close the lesson and erase the pencil marks yourself.';
   } else {
-    const direction = orientation === 'row' ? 'horizontal' : 'vertical';
-    $('lesson-explanation').textContent = `Look at the small ${digit} pencil marks. In ${bases}, ${digit} can only go in ${covers}.`;
-    $('lesson-detail').textContent = `The four possible cells, ${corners.map(cellName).join(', ')}, form a ${direction} X-Wing. Each of ${bases} must place one ${digit}, forcing the placements onto opposite corners.`;
+    $('lesson-explanation').textContent = `In each of ${bases}, there are exactly two possible locations for ${digit}, both in ${covers}.`;
+    $('lesson-detail').textContent = 'These four yellow cells form an X-Wing.';
   }
   $('lesson-memory').hidden = !illustration;
   $('lesson-back').hidden = page === 0;
