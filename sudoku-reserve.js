@@ -7,6 +7,7 @@ const SudokuReserve = (() => {
   const pause = 120;
   const cooldown = 60_000;
   const xWingRefillShare = 0.4;
+  const annoyingBasicShare = 0.7;
   const deliveryStatsKey = 'difficult-delivery-stats';
   const gridPattern = /^[0-9]{81}$/;
   const answerPattern = /^[1-9]{81}$/;
@@ -34,7 +35,7 @@ const SudokuReserve = (() => {
         }
 
         const valid = item => item.version === version && gridPattern.test(item.clues) &&
-          answerPattern.test(item.answer);
+          answerPattern.test(item.answer) && (item.level !== 'annoying' || item.annoyingValidated === true);
 
         resolve({
           initialize(excluded) {
@@ -114,7 +115,7 @@ const SudokuReserve = (() => {
 
   function workerBatches(version) {
     let worker;
-    return ({level, seen, attempts, targetXWing}) => new Promise((resolve, reject) => {
+    return ({level, seen, attempts, targetXWing, annoyingTarget}) => new Promise((resolve, reject) => {
       worker ??= new Worker('./sudoku-worker.js');
       const finish = (callback, value) => {
         clearTimeout(timeout);
@@ -136,7 +137,7 @@ const SudokuReserve = (() => {
       worker.onerror = () => finish(reject, new Error('Puzzle worker could not run'));
       worker.onmessageerror = () => finish(reject, new Error('Puzzle worker returned an unreadable result'));
       try {
-        worker.postMessage({level, seen, attempts, targetXWing});
+        worker.postMessage({level, seen, attempts, targetXWing, ...(annoyingTarget ? {annoyingTarget} : {})});
       } catch (error) {
         finish(reject, error);
       }
@@ -150,6 +151,8 @@ const SudokuReserve = (() => {
     const retryAt = new Map();
     let pending;
     let difficultRefill;
+    let annoyingRefill;
+    let basicDebt;
     let timer;
     let busy = false;
 
@@ -169,9 +172,18 @@ const SudokuReserve = (() => {
     }
 
     async function enqueue(db, level, result) {
-      if (!result?.record) return false;
+      if (!result?.record || (level === 'annoying' && result.annoyingValidated !== true)) return false;
       const [clues, answer] = result.record;
-      return !blocked.has(clues) && await db.add({clues, answer, level, version, xWingRequired: result.xWingRequired});
+      return !blocked.has(clues) && await db.add({clues, answer, level, version,
+        xWingRequired: result.xWingRequired,
+        ...(level === 'annoying' ? {annoyingValidated: true, annoyingCategory: result.annoyingCategory} : {}),
+      });
+    }
+
+    function countAnnoying(category) {
+      if (!category) return;
+      // Bound catch-up work when repeated foreground requests bypass targeting.
+      basicDebt = Math.max(-2, Math.min(2, (basicDebt ?? 0) + annoyingBasicShare - Number(category === 'basic')));
     }
 
     async function pump() {
@@ -190,6 +202,13 @@ const SudokuReserve = (() => {
             await enqueue(db, 'difficult', difficultRefill.fallback);
             difficultRefill = undefined;
             item = await db.claim(requested.level, current);
+          }
+          if (!item && current() && requested.level === 'annoying' && annoyingRefill?.fallback) {
+            const fallback = annoyingRefill.fallback;
+            if (await enqueue(db, 'annoying', fallback)) countAnnoying(fallback.annoyingCategory);
+            annoyingRefill = undefined;
+            attempted.delete('annoying');
+            item = await db.claim('annoying', current);
           }
           if (item) {
             if (pending === requested && requested.current() && visible() && requested.accept([item.clues, item.answer])) {
@@ -212,6 +231,12 @@ const SudokuReserve = (() => {
           if (!deficits.includes(level)) attempted.delete(level);
         }
         if (!deficits.includes('difficult')) difficultRefill = undefined;
+        if (!deficits.includes('annoying')) annoyingRefill = undefined;
+        if (basicDebt === undefined) {
+          const classified = queued.filter(item => item.level === 'annoying' && item.annoyingCategory);
+          basicDebt = classified.length * annoyingBasicShare -
+            classified.filter(item => item.annoyingCategory === 'basic').length;
+        }
         const time = now();
         if (pending && (retryAt.get(pending.level) ?? 0) > time) finish(pending, 'exhausted');
         const preferred = pending?.level;
@@ -227,26 +252,35 @@ const SudokuReserve = (() => {
         const used = attempted.get(level) ?? 0;
         const attempts = Math.min(batchSize, attemptLimit - used);
         const difficult = level === 'difficult';
+        const annoying = level === 'annoying';
         const background = pending?.level !== level;
         if (difficult && background && !difficultRefill) {
           difficultRefill = {target: random() < xWingRefillShare};
         }
         const targetXWing = difficult && background && difficultRefill.target;
+        if (annoying && background) annoyingRefill ??= {target: basicDebt >= 0 ? 'basic' : 'finned'};
+        const annoyingTarget = annoying && background ? annoyingRefill.target : undefined;
         const seen = [...blocked, ...queued.map(item => item.clues)];
         if (difficultRefill?.fallback) seen.push(difficultRefill.fallback.record[0]);
-        const result = await runBatch({level, seen, attempts, targetXWing});
+        if (annoyingRefill?.fallback) seen.push(annoyingRefill.fallback.record[0]);
+        const result = await runBatch({level, seen, attempts, targetXWing, ...(annoyingTarget ? {annoyingTarget} : {})});
         if (!Number.isInteger(result.used) || result.used < 1 || result.used > attempts) throw new Error('Invalid worker attempt count');
         const total = used + result.used;
         if (targetXWing && result.fallback) difficultRefill.fallback ??= result.fallback;
 
         // A foreground request can arrive while an X-Wing batch is still running.
-        const waiting = visible() && difficult && pending?.level === level && pending.current();
-        const fallback = targetXWing ? difficultRefill.fallback : null;
-        let offered = waiting && fallback ? fallback : result;
+        const waiting = visible() && pending?.level === level && pending.current();
+        if (annoyingTarget && result.fallback) annoyingRefill.fallback ??= result.fallback;
+        const fallback = targetXWing ? difficultRefill.fallback : annoyingTarget ? annoyingRefill.fallback : null;
+        let offered = waiting && fallback && (difficult || !result.record) ? fallback : result;
         if (!offered.record && total === attemptLimit) offered = fallback ?? result;
         const accepted = await enqueue(db, level, offered);
         if (difficult && (accepted || total === attemptLimit)) difficultRefill = undefined;
-        if (total === attemptLimit) {
+        if (annoying && (accepted || total === attemptLimit)) annoyingRefill = undefined;
+        if (annoying && accepted) {
+          countAnnoying(offered.annoyingCategory);
+          attempted.delete(level);
+        } else if (total === attemptLimit) {
           retryAt.set(level, now() + cooldown);
           attempted.delete(level);
           if (!accepted && pending?.level === level) finish(pending, 'exhausted');

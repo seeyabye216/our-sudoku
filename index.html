@@ -182,7 +182,7 @@ main .practice-only, .practicing .game-only { display: none; }
   .bar { gap: 6px; }
   .bar button { padding-inline: 8px; }
 }
-</style></head><body><main id="app"><header><h1>Our Sudoku <span style="font-size:13px;font-weight:400">Prototype 1</span></h1><p>A first playable version for your iPad. No account or installation required.</p></header><div class="bar game-only"><label>Difficulty <select id="difficulty"><option value="easy">Easy</option><option value="moderate" selected>Moderate</option><option value="difficult">Difficult</option></select></label><button id="new">New puzzle</button><button id="reset">Restart puzzle</button><button id="open-practice">Practice a Technique</button></div><div class="bar practice-settings practice-only"><label>Assistance <select id="practice-assistance"><option value="guided">Guided</option><option value="partial">Partially Guided</option><option value="independent">Independent</option></select></label></div><div class="board-area">
+</style></head><body><main id="app"><header><h1>Our Sudoku <span style="font-size:13px;font-weight:400">Prototype 1</span></h1><p>A first playable version for your iPad. No account or installation required.</p></header><div class="bar game-only"><label>Difficulty <select id="difficulty"><option value="easy">Easy</option><option value="moderate" selected>Moderate</option><option value="difficult">Difficult</option><option value="annoying">Annoying</option></select></label><button id="new">New puzzle</button><button id="reset">Restart puzzle</button><button id="open-practice">Practice a Technique</button></div><div class="bar practice-settings practice-only"><label>Assistance <select id="practice-assistance"><option value="guided">Guided</option><option value="partial">Partially Guided</option><option value="independent">Independent</option></select></label></div><div class="board-area">
   <div id="board" class="board" role="grid" aria-label="Sudoku board"></div>
   <div id="lesson-rectangle" class="lesson-rectangle" aria-hidden="true" hidden></div>
   <dialog id="solved-dialog" class="solved-dialog" aria-labelledby="solved-title">
@@ -883,16 +883,17 @@ $('practice-return').onclick = () => {
 };
 
 function restoreGame(saved) {
-  if (!Object.hasOwn(pool, saved?.difficulty) ||
+  if (!SudokuGenerator.levels.includes(saved?.difficulty) ||
       !Array.isArray(saved.entries) || saved.entries.length !== 81 ||
       !Array.isArray(saved.notes) || saved.notes.length !== 81) return false;
 
-  const records = [...pool[saved.difficulty], ...(legacyPuzzles[saved.difficulty] ?? [])];
+  const records = [...(pool[saved.difficulty] ?? []), ...(legacyPuzzles[saved.difficulty] ?? [])];
   let record = records.find(([clues]) => clues === saved.puzzle);
   generated = false;
   if (!record && saved.generated === true && typeof saved.puzzle === 'string' && /^[0-9]{81}$/.test(saved.puzzle)) {
     const found = SudokuGenerator.search(Array.from(saved.puzzle, Number), 2, {nodeLimit: 12000});
-    if (!found.exhausted && found.count === 1) {
+    if (!found.exhausted && found.count === 1 && (saved.difficulty !== 'annoying' ||
+        SudokuGenerator.qualifiesForAnnoying(saved.puzzle, found.answer))) {
       record = [saved.puzzle, found.answer];
       generated = true;
     }

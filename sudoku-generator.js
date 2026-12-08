@@ -256,6 +256,46 @@ const SudokuGenerator = (() => {
     }
   }
 
+  function finnedXWing(candidates) {
+    for (const orientation of ['row', 'column']) {
+      const rowBased = orientation === 'row';
+      const bases = rowBased ? units.slice(0, 9) : units.slice(9, 18);
+      const baseUnit = line => rowBased ? line : line + 9;
+      const coverUnit = line => rowBased ? line + 9 : line;
+      for (const digit of digits) {
+        const mask = 1 << digit;
+        const offsets = bases.map(line => line.flatMap((cell, index) => candidates[cell] & mask ? [index] : []));
+        for (const [plain, covers] of offsets.entries()) {
+          if (covers.length !== 2) continue;
+          for (const [finned, positions] of offsets.entries()) {
+            if (positions.length < 3 || positions.length > 4 ||
+                !covers.every(cover => positions.includes(cover))) continue;
+            const fins = positions.filter(offset => !covers.includes(offset)).map(offset => bases[finned][offset]);
+            const finBox = cellUnits[fins[0]][2];
+            if (fins.some(cell => cellUnits[cell][2] !== finBox)) continue;
+            const finSide = covers.filter(cover => cellUnits[bases[finned][cover]][2] === finBox);
+            if (finSide.length !== 1) continue;
+            const cover = coverUnit(finSide[0]);
+            const baseRegions = [baseUnit(plain), baseUnit(finned)];
+            const coverRegions = covers.map(coverUnit);
+            // If any fin is true, its box rules out the targets. Otherwise the
+            // four corners form an ordinary X-Wing and its cover line rules them out.
+            const targets = units[cover].filter(cell => cellUnits[cell][2] === finBox &&
+              !baseRegions.includes(cellUnits[cell][rowBased ? 0 : 1]) && (candidates[cell] & mask));
+            if (targets.length && targets.every(cell => candidates[cell] & ~mask)) {
+              const corners = [plain, finned].flatMap(line => covers.map(offset => bases[line][offset]));
+              return {
+                cells: targets, mask, source: [...corners, ...fins], orientation, baseRegions, coverRegions,
+                finnedXWing: {orientation, corners, fins, finBox, finCover: cover,
+                  plainBase: baseRegions[0], finnedBase: baseRegions[1], baseRegions, coverRegions},
+              };
+            }
+          }
+        }
+      }
+    }
+  }
+
   function bugPlusOne(candidates, {grid, uniqueAnswer}) {
     if (!grid) return;
     let exceptional = -1;
@@ -323,8 +363,83 @@ const SudokuGenerator = (() => {
     {name: 'remote pairs', level: 'difficult', find: remotePairs},
     {name: 'x-wing', level: 'difficult', find: xWing},
     {name: 'bug+1', level: 'difficult', find: bugPlusOne},
+    {name: 'finned x-wing', level: 'annoying', find: finnedXWing},
   ];
-  const levels = ['easy', 'moderate', 'difficult'];
+  const levels = ['easy', 'moderate', 'difficult', 'annoying'];
+  const existingTechniques = techniques.filter(technique => technique.level !== 'annoying').map(({name}) => name);
+  const withoutBasicXWing = existingTechniques.filter(name => name !== 'x-wing');
+
+  function qualifiesForAnnoying(clues, answer, {rating, expired = () => false} = {}) {
+    rating ??= logicalSolve(clues, {expired});
+    if (!rating.solved || rating.answer !== answer ||
+        !rating.steps.some(({technique}) => technique === 'x-wing' || technique === 'finned x-wing') || expired()) return false;
+    const withoutWings = logicalSolve(clues, {recordSteps: false, techniqueNames: withoutBasicXWing, expired});
+    return !withoutWings.solved && !expired();
+  }
+
+  const withoutBasicWing = techniques.map(({name}) => name).filter(name => name !== 'x-wing');
+
+  function classifyAnnoying(clues, answer, {rating, expired = () => false} = {}) {
+    rating ??= logicalSolve(clues, {expired});
+    if (!qualifiesForAnnoying(clues, answer, {rating, expired})) return null;
+    const needsFinned = rating.steps.some(({technique}) => technique === 'finned x-wing') &&
+      !logicalSolve(clues, {recordSteps: false, techniqueNames: existingTechniques, expired}).solved;
+    if (expired()) return null;
+    if (needsFinned) return 'finned';
+    const alternative = logicalSolve(clues, {recordSteps: false, techniqueNames: withoutBasicWing, expired});
+    return expired() ? null : alternative.solved ? 'either' : 'basic';
+  }
+
+  // Independently generated clue layouts that require a basic X-Wing. The
+  // targeted path changes clues before use, then validates the entire result.
+  const basicWingSeeds = [
+    ["180003000020000600006072081914507000800060000603814095005090032090000000000706010","189653724427981653536472981914527368852369147673814295765198432391245876248736519"],
+    ["105000040700000013004260000871003090002109487000800300200007009000005070000000005","125738946786594213934261758871643592362159487549872361258417639613925874497386125"],
+    ["902000001800106000050007060000090020309400000540000007200509704400060050005280906","962348571873156249154927368617895423329471685548632197286519734491763852735284916"],
+    ["000200004005130000730008100600000200058462900400009005520300007000000000007090000","891276354265134789734958162679513248358462971412789635526341897943827516187695423"],
+    ["032006051007300004400800379000008003000009006061040000620007400010054000008100000","932476851187395624456821379295768143374219586861543792623987415719654238548132967"],
+    ["000000300000000006758000190000300802000501030070004000800200007090005003200040051","946157328123498576758632194519376842684521739372984615835219467491765283267843951"],
+    ["028000040000090005510000006000060750060270090070008000750682000406709281080300007","628517943347896125519423876893164752164275398275938614751682439436759281982341567"],
+    ["100320090900000004000064002000610005580002700201000080000000500010000006030071028","164325897952187364378964152793618245586432719241759683427896531815243976639571428"],
+    ["006108000720030080003600005000380002900700500300009010007000200400000106230500078","546178329729435681813692745175386492982741563364259817697813254458927136231564978"],
+    ["902030057700001040105000280000070000000052690000406732006005000200900800500203071","942638157783521946165794283624379518317852694859416732476185329231947865598263471"],
+    ["008700230000509408040008000960002010000150000021093000809030600006000853700000002","198764235372519468645328971963872514487156329521493786859231647216947853734685192"],
+  ];
+
+  function clueProfile(grid) {
+    const axis = lines => lines.map(line => line.filter(cell => grid[cell] !== '0').length).sort().join('');
+    return [axis(units.slice(0, 9)), axis(units.slice(9, 18))].sort().join('/');
+  }
+
+  function carveBasicWing(seen, random, expired) {
+    const [seed, solution] = basicWingSeeds[Math.floor(random() * basicWingSeeds.length)];
+    const grid = [...seed];
+    const blanks = cells.filter(cell => grid[cell] === '0');
+    const clues = cells.filter(cell => grid[cell] !== '0');
+    const add = blanks[Math.floor(random() * blanks.length)];
+    const remove = clues[Math.floor(random() * clues.length)];
+    grid[add] = solution[add];
+    grid[remove] = '0';
+    // Reject swaps that might only relabel or reorient the seed.
+    if (clueProfile(grid) === clueProfile(seed)) return null;
+
+    const axis = () => shuffle([0, 3, 6], random)
+      .flatMap(base => shuffle([base, base + 1, base + 2], random));
+    const rows = axis();
+    const columns = axis();
+    const transpose = random() < 0.5;
+    const symbols = ['0', ...shuffle([...digits], random)];
+    const transform = source => rows.flatMap(row => columns.map(column =>
+      symbols[source[transpose ? column * 9 + row : row * 9 + column]])).join('');
+    const puzzle = transform(grid);
+    if (seen.has(puzzle)) return null;
+    const answer = transform(solution);
+    const rating = logicalSolve(puzzle, {techniqueNames: existingTechniques, expired});
+    if (!rating.solved || rating.answer !== answer ||
+        classifyAnnoying(puzzle, answer, {rating, expired}) !== 'basic') return null;
+    const proof = search(Array.from(puzzle, Number), 2, {nodeLimit: 12000, expired});
+    return !proof.exhausted && proof.count === 1 && proof.answer === answer ? [puzzle, answer, 'basic'] : null;
+  }
 
   function nextStep(candidates, enabled, context) {
     for (const technique of enabled) {
@@ -341,6 +456,7 @@ const SudokuGenerator = (() => {
     let regions;
     if (placement) regions = cellUnits[step.cell].slice();
     else if (step.connections) regions = [...new Set(step.connections.flatMap(link => link.regions))];
+    else if (step.finnedXWing) regions = [...step.baseRegions, ...step.coverRegions, step.finnedXWing.finBox];
     else if (step.orientation) regions = [...step.baseRegions, ...step.coverRegions];
     else regions = [step.unit, ...(step.target === undefined ? [] : [step.target])];
     return {
@@ -354,7 +470,7 @@ const SudokuGenerator = (() => {
         .map(cell => ({cell, candidates: digits.filter(digit => (masks[cell] & removalMask(cell)) & (1 << digit))})),
       ...(placement ? {placement: {cell: step.cell, digit: step.digit}} : {}),
       ...(step.connections ? {connections: step.connections} : {}),
-      ...(step.orientation ? {xWing: {
+      ...(step.finnedXWing ? {finnedXWing: step.finnedXWing} : step.orientation ? {xWing: {
         orientation: step.orientation, corners: step.source,
         baseRegions: step.baseRegions, coverRegions: step.coverRegions,
       }} : {}),
@@ -401,20 +517,26 @@ const SudokuGenerator = (() => {
   }
 
   // Clue ranges narrow the search. Acceptance depends on the strongest logical technique.
-  const clueRanges = {easy: [33, 40], moderate: [26, 35], difficult: [23, 32]};
+  const clueRanges = {easy: [33, 40], moderate: [26, 35], difficult: [23, 32], annoying: [23, 32]};
   const maxAttempts = 18;
 
-  function generate(level, seen, {random = Math.random, attempts = maxAttempts, expired = () => false} = {}) {
+  function generate(level, seen, {random = Math.random, attempts = maxAttempts, expired = () => false, annoyingTarget, reportCategory = false} = {}) {
     if (!Object.hasOwn(clueRanges, level)) return null;
     const [minClues, maxClues] = clueRanges[level];
     const nodeLimit = 12000;
+    let fallback = null;
+    const format = record => record && (reportCategory ? record : record.slice(0, 2));
     for (let attempt = 0; attempt < attempts && !expired(); attempt++) {
+      if (level === 'annoying' && annoyingTarget === 'basic') {
+        const variant = carveBasicWing(seen, random, expired);
+        if (variant) return format(variant);
+      }
       const {answer} = search(Array(cellCount).fill(0), 1, {random, nodeLimit, expired});
       if (!answer) continue;
       const grid = Array.from(answer, Number);
       let clueCount = cellCount;
       for (const index of shuffle([...cells], random)) {
-        if (expired()) return null;
+        if (expired()) return format(fallback);
         const digit = grid[index];
         grid[index] = 0;
         const result = search(grid, 2, {nodeLimit, expired});
@@ -425,24 +547,33 @@ const SudokuGenerator = (() => {
         if (--clueCount > maxClues) continue;
         const clues = grid.join('');
         if (!seen.has(clues)) {
-          const rating = logicalSolve(clues, {recordSteps: false, expired});
-          if (rating.solved && rating.level === level && rating.answer === answer) return [clues, answer];
+          const annoying = level === 'annoying';
+          const rating = logicalSolve(clues, {recordSteps: annoying,
+            techniqueNames: annoying ? undefined : existingTechniques, expired});
+          if (annoying) {
+            const category = classifyAnnoying(clues, answer, {rating, expired});
+            if (category) {
+              const record = [clues, answer, category];
+              if (!annoyingTarget || category === annoyingTarget) return format(record);
+              fallback ??= record;
+            }
+          } else if (rating.solved && rating.level === level && rating.answer === answer) {
+            return [clues, answer];
+          }
         }
         if (clueCount === minClues) break;
       }
     }
-    return null;
+    return format(fallback);
   }
 
-  const withoutXWing = techniques.map(technique => technique.name).filter(name => name !== 'x-wing');
-
   function requiresXWing([clues, answer], expired = () => false) {
-    const full = logicalSolve(clues, {expired});
+    const full = logicalSolve(clues, {techniqueNames: existingTechniques, expired});
     if (!full.solved || full.answer !== answer || expired()) return null;
     if (!full.steps.some(step => step.technique === 'x-wing')) return false;
-    const alternate = logicalSolve(clues, {recordSteps: false, techniqueNames: withoutXWing, expired});
+    const alternate = logicalSolve(clues, {recordSteps: false, techniqueNames: withoutBasicXWing, expired});
     return expired() ? null : !alternate.solved;
   }
 
-  return {search, logicalSolve, findLogicalStep, generate, requiresXWing, maxAttempts, levels: Object.freeze([...levels]), validationVersion: 3};
+  return {search, logicalSolve, findLogicalStep, generate, requiresXWing, qualifiesForAnnoying, maxAttempts, levels: Object.freeze([...levels]), validationVersion: 3};
 })();

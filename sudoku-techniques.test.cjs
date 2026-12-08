@@ -182,3 +182,53 @@ test('X-Wing classification verifies that disabling X-Wing stalls the solver', (
   assert.equal(requiresXWing([easy, logicalSolve(easy).answer]), false);
   assert.equal(requiresXWing([clues, unique.answer], () => true), null);
 });
+
+for (const orientation of ['row', 'column']) {
+  const transpose = index => orientation === 'row' ? index : (index % 9) * 9 + Math.floor(index / 9);
+  const region = index => orientation === 'row' ? index : index < 9 ? index + 9 : index - 9;
+  const corners = [11, 16, 56, 61].map(transpose);
+  const fins = [54, 55].map(transpose);
+  const targets = [65, 74].map(transpose);
+  const baseRegions = [1, 6].map(region);
+  const coverRegions = [11, 16].map(region);
+  const finBox = orientation === 'row' ? 24 : 20;
+
+  function finnedFixture() {
+    const masks = Array(81).fill(bits([6, 9]));
+    for (const cell of [...corners, ...fins, ...targets, ...[2, 70, 79].map(transpose)]) masks[cell] |= bits([4]);
+    return masks;
+  }
+
+  test(`Finned X-Wing (${orientation}) removes only the digit in the fin box and cover line`, () => {
+    const masks = finnedFixture();
+    const original = masks.slice();
+    assert.deepEqual(convert(findLogicalStep(masks, 'finned x-wing')), {
+      technique: 'finned x-wing', level: 'annoying', participatingCells: [...corners, ...fins],
+      candidates: [4], regions: [...baseRegions, ...coverRegions, finBox],
+      eliminations: targets.map(cell => ({cell, candidates: [4]})),
+      finnedXWing: {orientation, corners, fins, finBox, finCover: coverRegions[0],
+        plainBase: baseRegions[0], finnedBase: baseRegions[1], baseRegions, coverRegions},
+    });
+    assert.deepEqual(masks, original);
+    masks[fins[0]] &= ~bits([4]);
+    assert.deepEqual(convert(findLogicalStep(masks, 'finned x-wing')).finnedXWing.fins, [fins[1]]);
+  });
+
+  test(`Finned X-Wing (${orientation}) rejects sashimi, split fins, wrong box, and no safe targets`, () => {
+    const misses = [
+      masks => { masks[corners[2]] &= ~bits([4]); }, // Missing corner is sashimi.
+      masks => { masks[transpose(62)] |= bits([4]); }, // Fins on both sides.
+      masks => {
+        for (const fin of fins) masks[fin] &= ~bits([4]);
+        masks[transpose(58)] |= bits([4]); // Fin in neither cover box.
+      },
+      masks => { for (const cell of targets) masks[cell] &= ~bits([4]); },
+      masks => { for (const cell of targets) masks[cell] = bits([4]); },
+    ];
+    for (const change of misses) {
+      const masks = finnedFixture();
+      change(masks);
+      assert.equal(findLogicalStep(masks, 'finned x-wing'), undefined);
+    }
+  });
+}

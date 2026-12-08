@@ -261,3 +261,62 @@ test('Difficult background pilot chooses its lane once per reserve slot at the 4
   assert.equal(game.queued.size, 5);
   assert.equal(await game.tick(), false);
 });
+
+test('Annoying fills five validated reserve slots and replenishes after delivery', async () => {
+  const levels = ['easy', 'moderate', 'difficult', 'annoying'];
+  let rejected;
+  const game = setup(async ({level, attempts, targetXWing}, call) => {
+    assert.ok(attempts <= 4);
+    assert.equal(targetXWing, false);
+    if (level !== 'annoying') return {record: item(call), used: 1};
+    if (!rejected) {
+      rejected = item(call)[0];
+      return {record: item(call), used: 1};
+    }
+    return {record: item(call), used: 1, annoyingValidated: true};
+  }, levels);
+  game.reserve.wake();
+  for (let n = 0; n < 22; n++) assert.equal(await game.tick(), true);
+  assert.equal(await game.tick(), false);
+  assert.equal(game.queued.has(rejected), false);
+  for (const level of levels) {
+    assert.equal([...game.queued.values()].filter(value => value.level === level).length, 5);
+  }
+  const result = game.reserve.request('annoying', () => true, () => true);
+  await game.tick();
+  assert.equal(await result, 'ready');
+  assert.equal(game.used.size, 1);
+  assert.equal([...game.queued.values()].filter(value => value.level === 'annoying').length, 5);
+  assert.equal(game.delivered.length, 0); // Annoying does not affect Difficult pilot statistics.
+});
+
+test('Annoying background fallback serves an empty reserve without waiting for the target', async () => {
+  const game = setup(async ({annoyingTarget}, call) => {
+    assert.equal(annoyingTarget, 'basic');
+    if (call === 1) return {
+      fallback: {record: item(1), annoyingValidated: true, annoyingCategory: 'finned'}, used: 4,
+    };
+    return {record: item(2), annoyingValidated: true, annoyingCategory: 'basic', used: 1};
+  }, ['annoying']);
+  game.reserve.wake();
+  await game.tick();
+  assert.equal(game.queued.size, 0);
+  const delivery = game.reserve.request('annoying', () => true, ([clues]) => {
+    assert.equal(clues, item(1)[0]);
+    return true;
+  });
+  await game.tick();
+  assert.equal(await delivery, 'ready');
+  assert.ok(game.used.has(item(1)[0]));
+});
+
+test('empty Annoying reserve starts a foreground request without a technique target', async () => {
+  const game = setup(async ({annoyingTarget}, call) => {
+    if (call === 1) assert.equal(annoyingTarget, undefined);
+    return {record: item(call), annoyingValidated: true, annoyingCategory: 'finned', used: 1};
+  }, ['annoying']);
+  const delivery = game.reserve.request('annoying', () => true, ([clues]) => clues === item(1)[0]);
+  await game.tick();
+  await game.tick();
+  assert.equal(await delivery, 'ready');
+});
