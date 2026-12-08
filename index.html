@@ -94,6 +94,18 @@ button, select { min-height: 44px; touch-action: manipulation; }
 .controls { max-width: 620px; margin-inline: auto; }
 /* Teaching overlays leave the board and control dimensions in place. */
 .controls { position: relative; }
+main .practice-only, .practicing .game-only { display: none; }
+.practicing .practice-only { display: block; }
+.practicing .practice-actions { display: grid; }
+.practice-settings label { width: 100%; }
+.practice-settings select { flex: 1; min-width: 0; }
+.practice-intro h2 { font-size: 20px; margin: 10px 0 4px; }
+.practice-intro p { font-size: 16px; line-height: 1.4; margin: 0 0 8px; }
+.practicing .number-pads { grid-template-columns: minmax(0, 1fr); }
+.practicing .status { font-size: 15px; line-height: 1.35; }
+.practicing .cell.practice-picked { box-shadow: inset 0 0 0 3px #1c637c; }
+.practicing .board .practice-corner:not(.lesson-line) { background: #fff0b3; }
+
 .lesson {
   position: absolute;
   inset: 0 0 auto;
@@ -170,23 +182,31 @@ button, select { min-height: 44px; touch-action: manipulation; }
   .bar { gap: 6px; }
   .bar button { padding-inline: 8px; }
 }
-</style></head><body><main><header><h1>Our Sudoku <span style="font-size:13px;font-weight:400">Prototype 1</span></h1><p>A first playable version for your iPad. No account or installation required.</p></header><div class="bar"><label>Difficulty <select id="difficulty"><option value="easy">Easy</option><option value="moderate" selected>Moderate</option><option value="difficult">Difficult</option></select></label><button id="new">New puzzle</button><button id="reset">Restart puzzle</button></div><div class="board-area">
+</style></head><body><main id="app"><header><h1>Our Sudoku <span style="font-size:13px;font-weight:400">Prototype 1</span></h1><p>A first playable version for your iPad. No account or installation required.</p></header><div class="bar game-only"><label>Difficulty <select id="difficulty"><option value="easy">Easy</option><option value="moderate" selected>Moderate</option><option value="difficult">Difficult</option></select></label><button id="new">New puzzle</button><button id="reset">Restart puzzle</button><button id="open-practice">Practice a Technique</button></div><div class="bar practice-settings practice-only"><label>Assistance <select id="practice-assistance"><option value="guided">Guided</option><option value="partial">Partially Guided</option><option value="independent">Independent</option></select></label></div><div class="board-area">
   <div id="board" class="board" role="grid" aria-label="Sudoku board"></div>
   <div id="lesson-rectangle" class="lesson-rectangle" aria-hidden="true" hidden></div>
   <dialog id="solved-dialog" class="solved-dialog" aria-labelledby="solved-title">
     <h2 id="solved-title">Puzzle solved!</h2>
     <button id="solved-ok" type="button" autofocus>OK</button>
   </dialog>
-</div><section class="controls" aria-label="Game controls"><div class="number-pads">
+</div><section class="controls" aria-label="Game controls"><div class="practice-intro practice-only">
+  <h2 id="practice-title" tabindex="-1">X-Wing Practice</h2>
+  <div id="practice-stage" class="lesson-progress"></div>
+  <p id="practice-prompt"></p>
+</div><div class="number-pads">
   <div role="group" aria-labelledby="pencil-label">
     <div class="label" id="pencil-label">Pencil marks</div>
     <div class="digits" id="small"></div>
   </div>
-  <div role="group" aria-labelledby="final-label">
+  <div class="game-only" role="group" aria-labelledby="final-label">
     <div class="label" id="final-label">Final numbers</div>
     <div class="digits" id="big"></div>
   </div>
-</div><div class="actions"><button id="erase">Erase</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="candidates">Fill pencil marks</button><button id="hint">Hint</button><button id="pencil">Pencil</button></div><div class="status" id="status" aria-live="polite">Tap a square first, or select a number to use it on multiple squares. Tap the highlighted number again to clear it.</div><div class="footer">Pencil marks are optional. Entering a large number automatically erases affected pencil marks. Progress is saved in this browser on this device. This is a prototype, not the final game.</div>
+</div><div class="actions game-only"><button id="erase">Erase</button><button id="undo">Undo</button><button id="redo">Redo</button><button id="candidates">Fill pencil marks</button><button id="hint">Hint</button><button id="pencil">Pencil</button></div><div class="actions practice-actions practice-only">
+  <button id="practice-check">Check Answer</button><button id="practice-hint">Hint</button>
+  <button id="practice-undo">Undo</button><button id="practice-next">Next Example</button>
+  <button id="practice-return">Return to Game</button>
+</div><div id="practice-feedback" class="status practice-only" aria-live="polite"></div><div class="status game-only" id="status" aria-live="polite">Tap a square first, or select a number to use it on multiple squares. Tap the highlighted number again to clear it.</div><div class="footer game-only">Pencil marks are optional. Entering a large number automatically erases affected pencil marks. Progress is saved in this browser on this device. This is a prototype, not the final game.</div>
 <section id="lesson-panel" class="lesson" aria-labelledby="lesson-title" hidden>
   <div id="lesson-progress" class="lesson-progress"></div>
   <h2 id="lesson-title" tabindex="-1"></h2>
@@ -201,7 +221,7 @@ button, select { min-height: 44px; touch-action: manipulation; }
     <button id="lesson-apply" type="button" class="lesson-primary" hidden>Apply Move</button>
     <button id="lesson-close" type="button">Close</button>
   </div>
-</section></section></main><script src="sudoku-generator.js"></script><script src="sudoku-reserve.js"></script><script src="sudoku-teaching.js"></script><script>
+</section></section></main><script src="sudoku-generator.js"></script><script src="sudoku-reserve.js"></script><script src="sudoku-teaching.js"></script><script src="sudoku-practice.js"></script><script>
 const puzzles = {
   easy: [
     ['530070000600195000098000060800060003400803001700020006060000280000419005000080079',
@@ -319,9 +339,27 @@ const cellContents = [];
 const completedDigits = new Map();
 
 let activeLesson;
+let practice;
+let practiceDeck;
+let puzzleRequests = 0;
 
 function render(persist = false, blinkCompletions = true) {
   if (activeLesson) closeLesson();
+  renderBoard(practice ?? {entries, notes, puzzle, activeNumber, selected}, blinkCompletions);
+  if (practice) {
+    $('practice-undo').disabled = !practice.undo.length;
+    return;
+  }
+  $('undo').disabled = !history.length;
+  $('redo').disabled = !future.length;
+  updateCompletion();
+  if (persist) {
+    gameRevision++;
+    save();
+  }
+}
+
+function renderBoard({entries, notes, puzzle, activeNumber, selected}, blinkCompletions) {
   const highlightedDigit = activeNumber?.digit;
   const conflictFreeCounts = Array(10).fill(0);
 
@@ -333,6 +371,13 @@ function render(persist = false, blinkCompletions = true) {
     cell.classList.toggle('given', given);
     cell.classList.toggle('selected', selected === index);
     cell.classList.toggle('hinted', false);
+    if (practice) {
+      const picked = practice.corners.has(index);
+      cell.classList.toggle('practice-picked', !practice.move && picked);
+      cell.classList.toggle('practice-corner', Boolean(practice.move) && picked);
+      if (practice.move) cell.removeAttribute('aria-pressed');
+      else cell.setAttribute('aria-pressed', String(picked));
+    }
     cell.classList.toggle('number-match', activeNumber?.pencil === false && entry === highlightedDigit);
     cell.classList.toggle('candidate-match', !entry && marks.includes(highlightedDigit));
     cell.classList.toggle('bad', !given && conflict);
@@ -363,6 +408,7 @@ function render(persist = false, blinkCompletions = true) {
         // Nine conflict-free placements guarantee one in each 3×3 region.
         const complete = conflictFreeCounts[digit] === 9;
         button.classList.toggle('completed', complete);
+        if (practice) return;
         if (!complete || !blinkCompletions) {
           for (const animation of completedDigits.get(digit) ?? []) animation.cancel();
           completedDigits.delete(digit);
@@ -373,13 +419,7 @@ function render(persist = false, blinkCompletions = true) {
       }
     });
   }
-  $('undo').disabled = !history.length;
-  $('redo').disabled = !future.length;
-  updateCompletion();
-  if (persist) {
-    gameRevision++;
-    save();
-  }
+
 }
 
 function blinkDigit(digit) {
@@ -440,6 +480,7 @@ function renderNotes(marks) {
 
 function selectSquare(index) {
   if (activeLesson) return;
+  if (practice) return practiceCell(index);
   selected = index;
   squareFirst = !activeNumber;
   render(activeNumber ? input(activeNumber) : false);
@@ -474,6 +515,13 @@ function input({digit, pencil}, replace = false) {
 }
 
 function selectNumber(digit, pencil) {
+  if (practice) {
+    if (!activeLesson && pencil) {
+      practice.activeNumber = practice.activeNumber?.digit === digit ? null : {digit, pencil};
+      render();
+    }
+    return;
+  }
   let changed = false;
   if (activeNumber?.digit === digit && activeNumber.pencil === pencil && !squareFirst) {
     activeNumber = null;
@@ -520,6 +568,18 @@ for (const [id, pencil] of [['big', false], ['small', true]]) {
 let reserve;
 
 async function requestPuzzle() {
+  if (practice) return;
+  puzzleRequests++;
+  $('open-practice').disabled = true;
+  try {
+    await loadRequestedPuzzle();
+  } finally {
+    puzzleRequests--;
+    $('open-practice').disabled = puzzleRequests > 0;
+  }
+}
+
+async function loadRequestedPuzzle() {
   const level = $('difficulty').value;
   const request = ++generationRequest;
   const revision = gameRevision;
@@ -568,7 +628,7 @@ $('erase').onclick=()=>{if(puzzle[selected]!=='0')return;commit();entries[select
   else $('status').textContent = 'No naked single or verified X-Wing found in the current pencil marks.';
 };
 
-const lessonControls = '.number-pads, .actions, .status, .footer';
+const lessonControls = '.number-pads, .actions, .status, .footer, .practice-settings, .practice-intro';
 const lessonCellClasses = ['lesson-line', 'lesson-corner', 'lesson-target'];
 const lessonNoteClasses = ['lesson-true', 'lesson-dim', 'lesson-remove'];
 
@@ -627,7 +687,9 @@ function renderLesson() {
     $('lesson-detail').textContent = `Regardless of which diagonal contains the two ${digit}s, no cell outside the four corners in ${covers} can contain a ${digit}.`;
   } else if (elimination) {
     $('lesson-explanation').textContent = `Erase the crossed-out ${digit}s in the pink cells. Leave the four yellow corners unchanged.`;
-    $('lesson-detail').textContent = 'Tap Apply Move or close the lesson and erase the pencil marks yourself.';
+    $('lesson-detail').textContent = practice
+      ? 'Close the lesson to try the eliminations yourself.'
+      : 'Tap Apply Move or close the lesson and erase the pencil marks yourself.';
   } else {
     $('lesson-explanation').textContent = `In each of ${bases}, there are exactly two possible locations for ${digit}, both in ${covers}.`;
     $('lesson-detail').textContent = 'These four yellow cells form an X-Wing.';
@@ -636,13 +698,15 @@ function renderLesson() {
   $('lesson-back').hidden = page === 0;
   $('lesson-more').hidden = elimination;
   $('lesson-more').textContent = page === 1 ? 'Next diagonal' : 'More';
-  $('lesson-apply').hidden = !elimination;
+  $('lesson-apply').hidden = !elimination || Boolean(practice);
   positionLessonRectangle();
 }
 
 function openLesson(move) {
-  generationRequest++;
-  $('difficulty').value = difficulty;
+  if (!practice) {
+    generationRequest++;
+    $('difficulty').value = difficulty;
+  }
   activeLesson = {move, page: 0, revision: gameRevision};
   for (const control of document.querySelectorAll(lessonControls)) control.inert = true;
   $('lesson-panel').hidden = false;
@@ -659,7 +723,7 @@ function closeLesson(restoreFocus = false) {
   $('lesson-panel').hidden = true;
   $('lesson-rectangle').hidden = true;
   for (const control of document.querySelectorAll(lessonControls)) control.inert = false;
-  if (restoreFocus) $('hint').focus({preventScroll: true});
+  if (restoreFocus) $(practice ? 'practice-hint' : 'hint').focus({preventScroll: true});
 }
 
 function turnLessonPage(offset) {
@@ -673,7 +737,7 @@ $('lesson-back').onclick = () => turnLessonPage(-1);
 $('lesson-more').onclick = () => turnLessonPage(1);
 $('lesson-close').onclick = () => closeLesson(true);
 $('lesson-apply').onclick = () => {
-  if (!activeLesson || activeLesson.page !== 3 || activeLesson.revision !== gameRevision) return;
+  if (practice || !activeLesson || activeLesson.page !== 3 || activeLesson.revision !== gameRevision) return;
   const {eliminations} = activeLesson.move;
   closeLesson(true);
   commit();
@@ -691,6 +755,131 @@ $('pencil').onclick = () => {
   activeNumber = {digit: activeNumber.digit, pencil: !activeNumber.pencil};
   squareFirst = false;
   render();
+};
+
+function practicePrompt() {
+  const {move, guide} = practice;
+  $('practice-stage').textContent = move ? '2 of 2 · Use the X-Wing' : '1 of 2 · Find the X-Wing';
+  if (move) {
+    $('practice-prompt').textContent = 'Use the pencil-mark pad to erase the candidates ruled out by the X-Wing. Tap a cell again to restore a mark.';
+    return;
+  }
+  const assistance = $('practice-assistance').value;
+  const digit = guide.candidates[0];
+  const direction = guide.xWing.orientation === 'row' ? 'horizontally' : 'vertically';
+  const clue = assistance === 'independent' ? '' :
+    assistance === 'partial' ? `Look for ${digit}. ` : `Look for ${digit} ${direction}. `;
+  $('practice-prompt').textContent = `${clue}Select a digit on the pencil-mark pad and tap the four corners.`;
+}
+
+function nextPracticeExample() {
+  const technique = SudokuPractice.techniques['x-wing'];
+  practiceDeck ??= SudokuPractice.createDeck(technique.examples.length, globalThis.localStorage);
+  const example = SudokuPractice.example(technique, practiceDeck());
+  practice = {
+    ...example, originalNotes: example.notes.map(marks => [...marks]),
+    corners: new Set(), undo: [], activeNumber: null, selected: -1,
+    gameHints: practice.gameHints,
+  };
+  $('practice-title').textContent = technique.title;
+  $('practice-feedback').textContent = '';
+  practicePrompt();
+  render();
+  $('practice-title').focus({preventScroll: true});
+}
+
+function practiceCell(index) {
+  if (practice.entries[index]) return;
+  const {corners, activeNumber, move, notes, originalNotes, undo} = practice;
+  if (!move) {
+    if (!corners.has(index) && corners.size === 4) {
+      $('practice-feedback').textContent = 'Tap a selected corner to clear it before choosing another.';
+      return;
+    }
+    undo.push({index, picked: corners.has(index)});
+    if (!corners.delete(index)) corners.add(index);
+  } else {
+    const digit = activeNumber?.digit;
+    if (!originalNotes[index].includes(digit)) return;
+    const previous = notes[index];
+    undo.push({index, previous});
+    notes[index] = previous.includes(digit) ? previous.filter(mark => mark !== digit) :
+      [...previous, digit].sort();
+  }
+  $('practice-feedback').textContent = '';
+  render();
+}
+
+$('practice-check').onclick = () => {
+  const {activeNumber, corners, moves, move, originalNotes, notes} = practice;
+  const feedback = $('practice-feedback');
+  if (!move) {
+    if (!activeNumber || corners.size !== 4) {
+      feedback.textContent = 'Choose a digit and select four empty cells.';
+      return;
+    }
+    const matches = moves.filter(candidate => activeNumber.digit === candidate.candidates[0] &&
+      candidate.xWing.corners.every(cell => corners.has(cell)));
+    if (!matches.length) {
+      feedback.textContent = 'That digit and those corners don’t form an actionable X-Wing. Try again or tap Hint.';
+      return;
+    }
+    practice.move = matches[0];
+    practice.matches = matches;
+    practice.undo = [];
+    practicePrompt();
+    feedback.textContent = 'You found the X-Wing! Now erase the pencil marks it rules out.';
+    render();
+    return;
+  }
+
+  const isRemoved = (cell, digit) => !notes[cell].includes(digit);
+  const score = practice.matches.map(candidate => {
+    const targets = new Set(candidate.eliminations.map(({cell}) => cell));
+    const digit = candidate.candidates[0];
+    const missing = [...targets].filter(cell => !isRemoved(cell, digit)).length;
+    const extra = originalNotes.reduce((sum, marks, cell) => sum +
+      marks.filter(mark => isRemoved(cell, mark) && !(mark === digit && targets.has(cell))).length, 0);
+    return {missing, extra};
+  }).sort((a, b) => a.missing + a.extra - b.missing - b.extra)[0];
+  const {missing, extra} = score;
+  feedback.textContent = extra ?
+    'Some pencil marks you erased aren’t ruled out by this X-Wing. Restore those marks and check again.' :
+    missing ? `${missing} more pencil ${missing === 1 ? 'mark to erase' : 'marks to erase'}. Check the lines that pass through the four corners.` :
+    'Correct! You erased exactly the right pencil marks. Try the next example when you’re ready.';
+};
+
+$('practice-undo').onclick = () => {
+  const action = practice.undo.pop();
+  if (!action) return;
+  const {index, previous, picked} = action;
+  if (previous) practice.notes[index] = previous;
+  else if (picked) practice.corners.add(index);
+  else practice.corners.delete(index);
+  $('practice-feedback').textContent = '';
+  render();
+};
+
+$('practice-hint').onclick = () => openLesson(practice.move ?? practice.guide);
+$('practice-assistance').onchange = practicePrompt;
+$('practice-next').onclick = nextPracticeExample;
+$('open-practice').onclick = () => {
+  if (practice || activeLesson || puzzleRequests || $('solved-dialog').open) return;
+  practice = {gameHints: boardCells.filter(cell => cell.classList.contains('hinted'))};
+  $('app').classList.add('practicing');
+  nextPracticeExample();
+};
+$('practice-return').onclick = () => {
+  const {gameHints} = practice;
+  practice = undefined;
+  $('app').classList.remove('practicing');
+  for (const cell of boardCells) {
+    cell.classList.remove('practice-picked', 'practice-corner');
+    cell.removeAttribute('aria-pressed');
+  }
+  render();
+  for (const cell of gameHints) cell.classList.add('hinted');
+  $('open-practice').focus({preventScroll: true});
 };
 
 function restoreGame(saved) {
