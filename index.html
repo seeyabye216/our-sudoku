@@ -141,6 +141,7 @@ main .practice-only, .practicing .game-only { display: none; }
 .note-row .lesson-fin.lesson-true { color: #126439; background: #d4f2da; outline-color: #25844e; }
 .finned-lesson-open .lesson { padding: 12px; }
 .finned-lesson-open .lesson p { margin-bottom: 8px; }
+.finned-lesson-open #lesson-explanation { white-space: pre-line; }
 .lesson .finned-memory { padding: 8px 10px; background: #eff6fc; border-inline-start: 3px solid #2365a8; }
 .lesson-closeup { margin: 8px 0; }
 .lesson-closeup figcaption { font-weight: 700; font-size: 14px; margin-bottom: 5px; }
@@ -719,7 +720,7 @@ function renderLesson() {
   const diagonals = [[corners[0], corners[3]], [corners[1], corners[2]]];
   const illustration = page === 1 || page === 2;
   const elimination = page === 3;
-  const trueCells = illustration ? finned ? (page === 2 ? [finned.fins[0]] : []) : diagonals[page - 1] : [];
+  const trueCells = finned && page === 2 ? [finned.fins[0]] : illustration ? diagonals[page - 1] : [];
   const stage = elimination ? 3 : illustration ? 2 : 1;
   const baseLabel = orientation === 'row' ? 'rows' : 'columns';
   const coverLabel = orientation === 'row' ? 'columns' : 'rows';
@@ -738,7 +739,7 @@ function renderLesson() {
       const fin = finned?.fins.includes(index);
       mark.classList.toggle('lesson-fin', Boolean(fin));
       mark.classList.toggle('lesson-dim', illustration &&
-        (finned ? fin && !trueCells.includes(index) : corner && !trueCells.includes(index)));
+        (!trueCells.includes(index) && (fin || (corner && (!finned || page === 1)))));
       mark.classList.toggle('lesson-remove', elimination && affected.has(index));
     }
   }
@@ -782,18 +783,32 @@ function renderFinnedCopy(pattern, digit, covers, page, stage, affected) {
     ? `candidate ${digit} in the pink cell`
     : `candidate ${digit}s in the pink cells`;
   const finWord = finCount === 1 ? 'fin' : 'fins';
+  const finLocations = pattern.fins.map(cell => `r${Math.floor(cell / 9) + 1},c${cell % 9 + 1}`).join(' and ');
+  const direction = pattern.orientation === 'row' ? 'horizontal' : 'vertical';
+  const finDoesNotFit = finCount === 1
+    ? `Suppose the blue ${digit} at ${finLocations} is not the correct answer for that cell.`
+    : `Suppose neither of the blue ${digit}s at ${finLocations} is the correct answer for its cell.`;
+  const boxedEliminations = affected.size === 1
+    ? `That leaves just the ${digit} in the pink cell.`
+    : `That leaves only the ${digit}s in the pink cells.`;
   $('lesson-progress').textContent = `Stage ${stage} of 3${stage === 2 ? ` · Possibility ${page} of 2` : ''}`;
-  $('lesson-title').textContent = ['Recognize the Finned X-Wing', 'If every fin is false',
-    'If a fin is true', 'See what you can erase'][page];
+  $('lesson-title').textContent = ['Recognize the Finned X-Wing',
+    `Possibility 1 — ${finCount === 1 ? 'The fin is NOT' : 'Neither fin is'} a ${digit}`,
+    `Possibility 2 — ${finCount === 1 ? 'The fin' : 'One fin'} IS a ${digit}`, 'See what you can erase'][page];
   const explanations = [
     `In ${base} ${pattern.plainBase % 9 + 1}, there are exactly two places for ${digit}, in ${covers}. In ${base} ${pattern.finnedBase % 9 + 1}, the same two positions are candidates, along with the blue ${finWord}.`,
-    `Ignore the dimmed blue ${digit}${finCount === 1 ? '' : 's'} for this possibility. The four yellow corners form a regular X-Wing, so they rule out the ${pinkCandidates} in ${area}.`,
-    `The green ${digit} shows what happens if ${finCount === 1 ? 'the fin' : 'one of the fins'} is true. That ${digit} rules out every other ${digit} in its box, including the same pink ${affected.size === 1 ? 'cell' : 'cells'}.`,
+    [
+      finDoesNotFit,
+      `We now have a regular ${direction} X-Wing. The green ${digit}s show one possible diagonal.`,
+      `Using the regular X-Wing rules, we could erase the extra pencil-mark ${digit}s along ${covers}.`,
+      `But we don’t yet know whether ${finCount === 1 ? 'the fin' : 'either fin'} is a ${digit}, so we can only erase marks within the outlined 3×3 box. ${boxedEliminations}`,
+    ].join('\n\n'),
+    `The green ${digit} shows what happens if ${digit} is the correct answer for ${finCount === 1 ? 'the fin cell' : 'one of the fin cells'}. That ${digit} rules out every other ${digit} in its box, including the same pink ${affected.size === 1 ? 'cell' : 'cells'}.`,
     `Erase the crossed-out ${digit}s in the pink cells. Leave the yellow corners and blue ${finWord} as they are.`,
   ];
   const details = [
-    `The ${finWord} must share a 3×3 box with a yellow corner. There can be a gap between them.`,
-    `The Finned X-Wing only lets us erase marks that are also ruled out when a fin is true.`,
+    `${finCount === 1 ? 'The fin' : 'Each fin'} must be in the same ${base} and the same 3×3 box as one of the yellow corners. There can be a gap between them.`,
+    '',
     `Both possibilities rule out the same ${pinkCandidates}.`,
     practice ? 'Close the lesson to try the eliminations yourself.' :
       'Tap Apply Move or close the lesson and erase the pencil marks yourself.',
