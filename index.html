@@ -97,6 +97,7 @@ button, select { min-height: 44px; touch-action: manipulation; }
 main .practice-only, .practicing .game-only { display: none; }
 .practicing .practice-only { display: block; }
 .practicing .practice-actions { display: grid; }
+.practicing .practice-settings { display: grid; }
 .practice-settings label { width: 100%; }
 .practice-settings select { flex: 1; min-width: 0; }
 .practice-intro h2 { font-size: 20px; margin: 10px 0 4px; }
@@ -133,6 +134,34 @@ main .practice-only, .practicing .game-only { display: none; }
   pointer-events: none;
 }
 .note-row .lesson-true { color: #126439; background: #d4f2da; outline: 2px solid #25844e; border-radius: 2px; }
+.finned-lesson-open .board .cell:not(.lesson-line) { background: #fff; }
+.finned-lesson-open .board .cell.shade:not(.lesson-line) { background: #f1f8fd; }
+.lesson-box-outline { border: 3px solid #2365a8; border-radius: 3px; z-index: 2; }
+.note-row .lesson-fin { color: #174e85; background: #cbe6ff; outline: 2px solid #3482c2; border-radius: 2px; }
+.note-row .lesson-fin.lesson-true { color: #126439; background: #d4f2da; outline-color: #25844e; }
+.finned-lesson-open .lesson { padding: 12px; }
+.finned-lesson-open .lesson p { margin-bottom: 8px; }
+.lesson .finned-memory { padding: 8px 10px; background: #eff6fc; border-inline-start: 3px solid #2365a8; }
+.lesson-closeup { margin: 8px 0; }
+.lesson-closeup figcaption { font-weight: 700; font-size: 14px; margin-bottom: 5px; }
+.lesson-closeup-grid {
+  display: grid;
+  grid-template: repeat(3, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr));
+  container-type: inline-size;
+  width: min(100%, 250px);
+  aspect-ratio: 1;
+  gap: 1px;
+  border: 3px solid #2365a8;
+  background: #334f61;
+}
+.lesson-closeup-grid .cell { font-size: 24cqi; }
+.lesson .lesson-closeup-grid .lesson-corner { background: #fff0b3; }
+.lesson .lesson-closeup-grid .lesson-target { background: #f7c6c7; }
+.practicing .cell.practice-fin-picked { outline: 3px dashed #2365a8; outline-offset: -4px; }
+.practice-markers { display: flex; gap: 6px; margin: 0 0 8px; }
+.practice-markers[hidden] { display: none; }
+.practice-markers button { flex: 1; padding-inline: 4px; }
+#app.finned-lesson-open .controls { min-height: var(--finned-lesson-height, 0px); }
 .note-row .lesson-dim { opacity: 0.3; }
 .note-row .lesson-remove { color: #951e29; text-decoration: line-through 2px; }
 
@@ -182,9 +211,10 @@ main .practice-only, .practicing .game-only { display: none; }
   .bar { gap: 6px; }
   .bar button { padding-inline: 8px; }
 }
-</style></head><body><main id="app"><header><h1>Our Sudoku <span style="font-size:13px;font-weight:400">Prototype 1</span></h1><p>A first playable version for your iPad. No account or installation required.</p></header><div class="bar game-only"><label>Difficulty <select id="difficulty"><option value="easy">Easy</option><option value="moderate" selected>Moderate</option><option value="difficult">Difficult</option><option value="annoying">Annoying</option></select></label><button id="new">New puzzle</button><button id="reset">Restart puzzle</button><button id="open-practice">Practice a Technique</button></div><div class="bar practice-settings practice-only"><label>Assistance <select id="practice-assistance"><option value="guided">Guided</option><option value="partial">Partially Guided</option><option value="independent">Independent</option></select></label></div><div class="board-area">
+</style></head><body><main id="app"><header><h1>Our Sudoku <span style="font-size:13px;font-weight:400">Prototype 1</span></h1><p>A first playable version for your iPad. No account or installation required.</p></header><div class="bar game-only"><label>Difficulty <select id="difficulty"><option value="easy">Easy</option><option value="moderate" selected>Moderate</option><option value="difficult">Difficult</option><option value="annoying">Annoying</option></select></label><button id="new">New puzzle</button><button id="reset">Restart puzzle</button><button id="open-practice">Practice a Technique</button></div><div class="bar practice-settings practice-only"><label>Technique <select id="practice-technique"><option value="x-wing">X-Wing</option><option value="finned-x-wing">Finned X-Wing</option></select></label><label>Assistance <select id="practice-assistance"><option value="guided">Guided</option><option value="partial">Partially Guided</option><option value="independent">Independent</option></select></label></div><div class="board-area">
   <div id="board" class="board" role="grid" aria-label="Sudoku board"></div>
   <div id="lesson-rectangle" class="lesson-rectangle" aria-hidden="true" hidden></div>
+  <div id="lesson-box-outline" class="lesson-rectangle lesson-box-outline" aria-hidden="true" hidden></div>
   <dialog id="solved-dialog" class="solved-dialog" aria-labelledby="solved-title">
     <h2 id="solved-title">Puzzle solved!</h2>
     <button id="solved-ok" type="button" autofocus>OK</button>
@@ -193,6 +223,10 @@ main .practice-only, .practicing .game-only { display: none; }
   <h2 id="practice-title" tabindex="-1">X-Wing Practice</h2>
   <div id="practice-stage" class="lesson-progress"></div>
   <p id="practice-prompt"></p>
+  <div id="practice-markers" class="practice-markers" role="group" aria-label="What to mark" hidden>
+    <button id="practice-corners" type="button" aria-pressed="true">Mark corners</button>
+    <button id="practice-fins" type="button" aria-pressed="false">Mark fins</button>
+  </div>
 </div><div class="number-pads">
   <div role="group" aria-labelledby="pencil-label">
     <div class="label" id="pencil-label">Pencil marks</div>
@@ -215,6 +249,10 @@ main .practice-only, .practicing .game-only { display: none; }
     <p id="lesson-detail"></p>
   </div>
   <p id="lesson-memory" hidden><strong>Find horizontally, erase vertically.<br>Find vertically, erase horizontally.</strong></p>
+  <p id="finned-memory" class="finned-memory" hidden><strong>Make the usual X-Wing eliminations, but ONLY within the 3×3 box containing the fin.</strong></p>
+  <figure id="lesson-closeup" class="lesson-closeup" hidden>
+    <figcaption id="lesson-closeup-caption"></figcaption><div id="lesson-closeup-grid" class="lesson-closeup-grid"></div>
+  </figure>
   <div class="lesson-actions">
     <button id="lesson-back" type="button">Back</button>
     <button id="lesson-more" type="button" class="lesson-primary">More</button>
@@ -340,7 +378,7 @@ const completedDigits = new Map();
 
 let activeLesson;
 let practice;
-let practiceDeck;
+const practiceDecks = new Map();
 let puzzleRequests = 0;
 
 function render(persist = false, blinkCompletions = true) {
@@ -373,10 +411,12 @@ function renderBoard({entries, notes, puzzle, activeNumber, selected}, blinkComp
     cell.classList.toggle('hinted', false);
     if (practice) {
       const picked = practice.corners.has(index);
+      const fin = practice.fins.has(index);
+      cell.classList.toggle('practice-fin-picked', !practice.move && fin);
       cell.classList.toggle('practice-picked', !practice.move && picked);
       cell.classList.toggle('practice-corner', Boolean(practice.move) && picked);
       if (practice.move) cell.removeAttribute('aria-pressed');
-      else cell.setAttribute('aria-pressed', String(picked));
+      else cell.setAttribute('aria-pressed', String(picked || fin));
     }
     cell.classList.toggle('number-match', activeNumber?.pencil === false && entry === highlightedDigit);
     cell.classList.toggle('candidate-match', !entry && marks.includes(highlightedDigit));
@@ -394,6 +434,12 @@ function renderBoard({entries, notes, puzzle, activeNumber, selected}, blinkComp
         cell.append(digit);
       } else if (marks.length) {
         cell.append(renderNotes(marks));
+      }
+    }
+    if (practice) {
+      const finDigit = practice.fins.has(index) ? practice.move?.candidates[0] : undefined;
+      for (const mark of cell.querySelectorAll('.note-row span')) {
+        mark.classList.toggle('lesson-fin', Number(mark.textContent) === finDigit);
       }
     }
   }
@@ -623,26 +669,39 @@ $('erase').onclick=()=>{if(puzzle[selected]!=='0')return;commit();entries[select
     $('status').textContent = `Look at row ${Math.floor(index / 9) + 1}, column ${index % 9 + 1}: only ${candidates(index)[0]} is possible here, based on the numbers already placed.`;
     return;
   }
-  const move = SudokuTeaching.findXWing(entries, notes);
+  const move = SudokuTeaching.findXWing(entries, notes) ??
+    SudokuTeaching.findXWing(entries, notes, 'finned x-wing');
   if (move) openLesson(move);
-  else $('status').textContent = 'No naked single or verified X-Wing found in the current pencil marks.';
+  else $('status').textContent = 'No naked single or verified X-Wing pattern found in the current pencil marks.';
 };
 
 const lessonControls = '.number-pads, .actions, .status, .footer, .practice-settings, .practice-intro';
 const lessonCellClasses = ['lesson-line', 'lesson-corner', 'lesson-target'];
-const lessonNoteClasses = ['lesson-true', 'lesson-dim', 'lesson-remove'];
+const lessonNoteClasses = ['lesson-true', 'lesson-dim', 'lesson-remove', 'lesson-fin'];
+
+function cellsInBox(box) {
+  const offset = box - 18;
+  const first = Math.floor(offset / 3) * 27 + (offset % 3) * 3;
+  return Array.from({length: 9}, (_, i) => first + Math.floor(i / 3) * 9 + i % 3);
+}
+
+function positionLessonOutline(element, cells, inset) {
+  const bounds = board.parentElement.getBoundingClientRect();
+  const corners = cells.map(cell => boardCells[cell].getBoundingClientRect());
+  const left = Math.min(...corners.map(corner => corner.left)) - bounds.left + inset;
+  const top = Math.min(...corners.map(corner => corner.top)) - bounds.top + inset;
+  element.style.left = `${left}px`;
+  element.style.top = `${top}px`;
+  element.style.width = `${Math.max(...corners.map(corner => corner.right)) - bounds.left - left - inset}px`;
+  element.style.height = `${Math.max(...corners.map(corner => corner.bottom)) - bounds.top - top - inset}px`;
+}
 
 function positionLessonRectangle() {
   if (!activeLesson) return;
-  const bounds = board.parentElement.getBoundingClientRect();
-  const corners = activeLesson.move.xWing.corners.map(cell => boardCells[cell].getBoundingClientRect());
-  const left = Math.min(...corners.map(corner => corner.left)) - bounds.left + 3;
-  const top = Math.min(...corners.map(corner => corner.top)) - bounds.top + 3;
-  const rectangle = $('lesson-rectangle');
-  rectangle.style.left = `${left}px`;
-  rectangle.style.top = `${top}px`;
-  rectangle.style.width = `${Math.max(...corners.map(corner => corner.right)) - bounds.left - left - 3}px`;
-  rectangle.style.height = `${Math.max(...corners.map(corner => corner.bottom)) - bounds.top - top - 3}px`;
+  const {move} = activeLesson;
+  const pattern = SudokuPractice.pattern(move);
+  positionLessonOutline($('lesson-rectangle'), pattern.corners, 3);
+  if (move.finnedXWing) positionLessonOutline($('lesson-box-outline'), cellsInBox(pattern.finBox), 0);
 }
 
 function clearLessonMarks() {
@@ -654,18 +713,19 @@ function clearLessonMarks() {
 
 function renderLesson() {
   const {move, page} = activeLesson;
-  const {corners, baseRegions, coverRegions, orientation} = move.xWing;
+  const finned = move.finnedXWing;
+  const {corners, baseRegions, coverRegions, orientation} = SudokuPractice.pattern(move);
   const digit = move.candidates[0];
   const diagonals = [[corners[0], corners[3]], [corners[1], corners[2]]];
   const illustration = page === 1 || page === 2;
   const elimination = page === 3;
-  const trueCells = illustration ? diagonals[page - 1] : [];
+  const trueCells = illustration ? finned ? (page === 2 ? [finned.fins[0]] : []) : diagonals[page - 1] : [];
   const stage = elimination ? 3 : illustration ? 2 : 1;
   const baseLabel = orientation === 'row' ? 'rows' : 'columns';
   const coverLabel = orientation === 'row' ? 'columns' : 'rows';
   const bases = `${baseLabel} ${baseRegions.map(unit => unit % 9 + 1).join(' and ')}`;
   const covers = `${coverLabel} ${coverRegions.map(unit => unit % 9 + 1).join(' and ')}`;
-  const affected = elimination ? new Set(move.eliminations.map(({cell}) => cell)) : new Set();
+  const affected = new Set(elimination || (finned && illustration) ? move.eliminations.map(({cell}) => cell) : []);
   clearLessonMarks();
   for (const [index, cell] of boardCells.entries()) {
     const corner = corners.includes(index);
@@ -675,31 +735,96 @@ function renderLesson() {
     for (const mark of cell.querySelectorAll('.note-row span')) {
       if (Number(mark.textContent) !== digit) continue;
       mark.classList.toggle('lesson-true', illustration && trueCells.includes(index));
-      mark.classList.toggle('lesson-dim', illustration && corner && !trueCells.includes(index));
-      mark.classList.toggle('lesson-remove', affected.has(index));
+      const fin = finned?.fins.includes(index);
+      mark.classList.toggle('lesson-fin', Boolean(fin));
+      mark.classList.toggle('lesson-dim', illustration &&
+        (finned ? fin && !trueCells.includes(index) : corner && !trueCells.includes(index)));
+      mark.classList.toggle('lesson-remove', elimination && affected.has(index));
     }
   }
 
-  $('lesson-progress').textContent = `Stage ${stage} of 3${illustration ? ` · Diagonal ${page} of 2` : ''}`;
-  $('lesson-title').textContent = ['Recognize the X-Wing', 'Follow the diagonals', 'Follow the diagonals', 'See what you can erase'][page];
-  if (illustration) {
-    $('lesson-explanation').textContent = `The green ${digit}s show one possible arrangement.`;
-    $('lesson-detail').textContent = `Regardless of which diagonal contains the two ${digit}s, no cell outside the four corners in ${covers} can contain a ${digit}.`;
-  } else if (elimination) {
-    $('lesson-explanation').textContent = `Erase the crossed-out ${digit}s in the pink cells. Leave the four yellow corners unchanged.`;
-    $('lesson-detail').textContent = practice
-      ? 'Close the lesson to try the eliminations yourself.'
-      : 'Tap Apply Move or close the lesson and erase the pencil marks yourself.';
+  $('lesson-box-outline').hidden = !finned;
+  $('finned-memory').hidden = !finned;
+  $('lesson-closeup').hidden = !finned || !elimination;
+  if (finned) {
+    renderFinnedCopy(finned, digit, covers, page, stage, affected);
   } else {
-    $('lesson-explanation').textContent = `In each of ${bases}, there are exactly two possible locations for ${digit}, both in ${covers}.`;
-    $('lesson-detail').textContent = 'These four yellow cells form an X-Wing.';
+    $('lesson-progress').textContent = `Stage ${stage} of 3${illustration ? ` · Diagonal ${page} of 2` : ''}`;
+    $('lesson-title').textContent = ['Recognize the X-Wing', 'Follow the diagonals', 'Follow the diagonals', 'See what you can erase'][page];
+    if (illustration) {
+      $('lesson-explanation').textContent = `The green ${digit}s show one possible arrangement.`;
+      $('lesson-detail').textContent = `Regardless of which diagonal contains the two ${digit}s, no cell outside the four corners in ${covers} can contain a ${digit}.`;
+    } else if (elimination) {
+      $('lesson-explanation').textContent = `Erase the crossed-out ${digit}s in the pink cells. Leave the four yellow corners unchanged.`;
+      $('lesson-detail').textContent = practice
+        ? 'Close the lesson to try the eliminations yourself.'
+        : 'Tap Apply Move or close the lesson and erase the pencil marks yourself.';
+    } else {
+      $('lesson-explanation').textContent = `In each of ${bases}, there are exactly two possible locations for ${digit}, both in ${covers}.`;
+      $('lesson-detail').textContent = 'These four yellow cells form an X-Wing.';
+    }
   }
-  $('lesson-memory').hidden = !illustration;
+  $('lesson-memory').hidden = Boolean(finned) || !illustration;
   $('lesson-back').hidden = page === 0;
   $('lesson-more').hidden = elimination;
-  $('lesson-more').textContent = page === 1 ? 'Next diagonal' : 'More';
+  $('lesson-more').textContent = page === 1 ? (finned ? 'Next possibility' : 'Next diagonal') : 'More';
   $('lesson-apply').hidden = !elimination || Boolean(practice);
   positionLessonRectangle();
+  if (finned) $('app').style.setProperty('--finned-lesson-height', `${$('lesson-panel').offsetHeight}px`);
+}
+
+function renderFinnedCopy(pattern, digit, covers, page, stage, affected) {
+  const base = pattern.orientation === 'row' ? 'row' : 'column';
+  const cover = pattern.orientation === 'row' ? 'column' : 'row';
+  const area = `${cover} ${pattern.finCover % 9 + 1} inside the outlined box`;
+  const finCount = pattern.fins.length;
+  const pinkCandidates = affected.size === 1
+    ? `candidate ${digit} in the pink cell`
+    : `candidate ${digit}s in the pink cells`;
+  const finWord = finCount === 1 ? 'fin' : 'fins';
+  $('lesson-progress').textContent = `Stage ${stage} of 3${stage === 2 ? ` · Possibility ${page} of 2` : ''}`;
+  $('lesson-title').textContent = ['Recognize the Finned X-Wing', 'If every fin is false',
+    'If a fin is true', 'See what you can erase'][page];
+  const explanations = [
+    `In ${base} ${pattern.plainBase % 9 + 1}, there are exactly two places for ${digit}, in ${covers}. In ${base} ${pattern.finnedBase % 9 + 1}, the same two positions are candidates, along with the blue ${finWord}.`,
+    `Ignore the dimmed blue ${digit}${finCount === 1 ? '' : 's'} for this possibility. The four yellow corners form a regular X-Wing, so they rule out the ${pinkCandidates} in ${area}.`,
+    `The green ${digit} shows what happens if ${finCount === 1 ? 'the fin' : 'one of the fins'} is true. That ${digit} rules out every other ${digit} in its box, including the same pink ${affected.size === 1 ? 'cell' : 'cells'}.`,
+    `Erase the crossed-out ${digit}s in the pink cells. Leave the yellow corners and blue ${finWord} as they are.`,
+  ];
+  const details = [
+    `The ${finWord} must share a 3×3 box with a yellow corner. There can be a gap between them.`,
+    `The Finned X-Wing only lets us erase marks that are also ruled out when a fin is true.`,
+    `Both possibilities rule out the same ${pinkCandidates}.`,
+    practice ? 'Close the lesson to try the eliminations yourself.' :
+      'Tap Apply Move or close the lesson and erase the pencil marks yourself.',
+  ];
+  $('lesson-explanation').textContent = explanations[page];
+  $('lesson-detail').textContent = details[page];
+  if (page !== 3) return;
+
+  $('lesson-closeup-caption').textContent = `Close-up of box ${pattern.finBox - 17}`;
+  const zoom = $('lesson-closeup-grid');
+  zoom.textContent = '';
+  for (const index of cellsInBox(pattern.finBox)) {
+    const cell = document.createElement('div');
+    cell.className = 'cell';
+    if (pattern.corners.includes(index)) cell.classList.add('lesson-corner');
+    if (affected.has(index)) cell.classList.add('lesson-target');
+    const entry = (practice?.entries ?? entries)[index];
+    if (entry) {
+      cell.textContent = entry;
+      cell.classList.toggle('given', (practice?.puzzle ?? puzzle)[index] !== '0');
+    } else {
+      const marks = (practice?.originalNotes ?? notes)[index];
+      if (marks.length) cell.append(renderNotes(marks));
+      for (const mark of cell.querySelectorAll('.note-row span')) {
+        if (Number(mark.textContent) !== digit) continue;
+        mark.classList.toggle('lesson-fin', pattern.fins.includes(index));
+        mark.classList.toggle('lesson-remove', affected.has(index));
+      }
+    }
+    zoom.append(cell);
+  }
 }
 
 function openLesson(move) {
@@ -708,6 +833,10 @@ function openLesson(move) {
     $('difficulty').value = difficulty;
   }
   activeLesson = {move, page: 0, revision: gameRevision};
+  $('app').classList.toggle('finned-lesson-open', Boolean(move.finnedXWing));
+  if (practice && move.finnedXWing) {
+    renderBoard({...practice, notes: practice.originalNotes}, false);
+  }
   for (const control of document.querySelectorAll(lessonControls)) control.inert = true;
   $('lesson-panel').hidden = false;
   $('lesson-rectangle').hidden = false;
@@ -718,10 +847,14 @@ function openLesson(move) {
 }
 
 function closeLesson(restoreFocus = false) {
+  const restorePracticeMarks = practice && activeLesson?.move.finnedXWing;
   activeLesson = undefined;
   clearLessonMarks();
   $('lesson-panel').hidden = true;
   $('lesson-rectangle').hidden = true;
+  $('lesson-box-outline').hidden = true;
+  $('app').classList.remove('finned-lesson-open');
+  if (restorePracticeMarks) renderBoard(practice, false);
   for (const control of document.querySelectorAll(lessonControls)) control.inert = false;
   if (restoreFocus) $(practice ? 'practice-hint' : 'hint').focus({preventScroll: true});
 }
@@ -731,6 +864,10 @@ function turnLessonPage(offset) {
   activeLesson.page += offset;
   renderLesson();
   $('lesson-title').focus({preventScroll: true});
+  if (activeLesson.move.finnedXWing && activeLesson.page === 3 &&
+      $('lesson-close').getBoundingClientRect().bottom > window.innerHeight) {
+    $('lesson-close').scrollIntoView({block: 'nearest'});
+  }
 }
 
 $('lesson-back').onclick = () => turnLessonPage(-1);
@@ -738,12 +875,12 @@ $('lesson-more').onclick = () => turnLessonPage(1);
 $('lesson-close').onclick = () => closeLesson(true);
 $('lesson-apply').onclick = () => {
   if (practice || !activeLesson || activeLesson.page !== 3 || activeLesson.revision !== gameRevision) return;
-  const {eliminations} = activeLesson.move;
+  const {eliminations, finnedXWing} = activeLesson.move;
   closeLesson(true);
   commit();
   for (const {cell, candidates} of eliminations) notes[cell] = notes[cell].filter(digit => !candidates.includes(digit));
   render(true);
-  $('status').textContent = 'X-Wing pencil marks removed. Undo restores them together.';
+  $('status').textContent = `${finnedXWing ? 'Finned X-Wing' : 'X-Wing'} pencil marks removed. Undo restores them together.`;
 };
 document.addEventListener('keydown', event => {
   if (activeLesson && event.key === 'Escape') closeLesson(true);
@@ -758,29 +895,50 @@ $('pencil').onclick = () => {
 };
 
 function practicePrompt() {
-  const {move, guide} = practice;
-  $('practice-stage').textContent = move ? '2 of 2 · Use the X-Wing' : '1 of 2 · Find the X-Wing';
+  const {move, guide, technique} = practice;
+  const finned = Boolean(guide.finnedXWing);
+  const action = move ? 'Use' : 'Find';
+  $('practice-stage').textContent = `${move ? 2 : 1} of 2 · ${action} the ${technique.name}`;
+  $('practice-markers').hidden = !finned || Boolean(move);
   if (move) {
-    $('practice-prompt').textContent = 'Use the pencil-mark pad to erase the candidates ruled out by the X-Wing. Tap a cell again to restore a mark.';
+    $('practice-prompt').textContent = finned
+      ? 'Use the pencil-mark pad to erase the candidates ruled out in the fin’s box. Tap a cell again to restore a mark.'
+      : 'Use the pencil-mark pad to erase the candidates ruled out by the X-Wing. Tap a cell again to restore a mark.';
     return;
   }
   const assistance = $('practice-assistance').value;
   const digit = guide.candidates[0];
-  const direction = guide.xWing.orientation === 'row' ? 'horizontally' : 'vertically';
+  const direction = SudokuPractice.pattern(guide).orientation === 'row' ? 'horizontally' : 'vertically';
   const clue = assistance === 'independent' ? '' :
     assistance === 'partial' ? `Look for ${digit}. ` : `Look for ${digit} ${direction}. `;
-  $('practice-prompt').textContent = `${clue}Select a digit on the pencil-mark pad and tap the four corners.`;
+  const instructions = finned
+    ? 'Select a digit. Mark the four corners, then switch to Mark fins and tap each fin.'
+    : 'Select a digit on the pencil-mark pad and tap the four corners.';
+  $('practice-prompt').textContent = clue + instructions;
+}
+
+function choosePracticeMarker(marker) {
+  practice.marker = marker;
+  for (const kind of ['corners', 'fins']) {
+    const button = $(`practice-${kind}`);
+    button.setAttribute('aria-pressed', String(kind === marker));
+    button.classList.toggle('active', kind === marker);
+  }
 }
 
 function nextPracticeExample() {
-  const technique = SudokuPractice.techniques['x-wing'];
-  practiceDeck ??= SudokuPractice.createDeck(technique.examples.length, globalThis.localStorage);
-  const example = SudokuPractice.example(technique, practiceDeck());
+  const technique = SudokuPractice.techniques[$('practice-technique').value || 'x-wing'];
+  if (!practiceDecks.has(technique.id)) {
+    practiceDecks.set(technique.id, SudokuPractice.createDeck(technique.examples.length,
+      globalThis.localStorage, Math.random, technique.id));
+  }
+  const example = SudokuPractice.example(technique, practiceDecks.get(technique.id)());
   practice = {
-    ...example, originalNotes: example.notes.map(marks => [...marks]),
-    corners: new Set(), undo: [], activeNumber: null, selected: -1,
+    ...example, technique, originalNotes: example.notes.map(marks => [...marks]),
+    corners: new Set(), fins: new Set(), undo: [], activeNumber: null, selected: -1,
     gameHints: practice.gameHints,
   };
+  choosePracticeMarker('corners');
   $('practice-title').textContent = technique.title;
   $('practice-feedback').textContent = '';
   practicePrompt();
@@ -790,14 +948,18 @@ function nextPracticeExample() {
 
 function practiceCell(index) {
   if (practice.entries[index]) return;
-  const {corners, activeNumber, move, notes, originalNotes, undo} = practice;
+  const {marker, activeNumber, move, notes, originalNotes, undo} = practice;
   if (!move) {
-    if (!corners.has(index) && corners.size === 4) {
-      $('practice-feedback').textContent = 'Tap a selected corner to clear it before choosing another.';
+    const marked = practice[marker];
+    const otherMarker = marker === 'corners' ? 'fins' : 'corners';
+    const other = practice[otherMarker];
+    const limit = marker === 'corners' ? 4 : 2;
+    if (!marked.has(index) && marked.size === limit) {
+      $('practice-feedback').textContent = `Tap a selected ${marker === 'corners' ? 'corner' : 'fin'} to clear it before choosing another.`;
       return;
     }
-    undo.push({index, picked: corners.has(index)});
-    if (!corners.delete(index)) corners.add(index);
+    undo.push({index, marker, picked: marked.has(index), moved: other.delete(index) ? otherMarker : undefined});
+    if (!marked.delete(index)) marked.add(index);
   } else {
     const digit = activeNumber?.digit;
     if (!originalNotes[index].includes(digit)) return;
@@ -811,24 +973,31 @@ function practiceCell(index) {
 }
 
 $('practice-check').onclick = () => {
-  const {activeNumber, corners, moves, move, originalNotes, notes} = practice;
+  const {activeNumber, corners, fins, moves, move, guide, technique, originalNotes, notes} = practice;
   const feedback = $('practice-feedback');
   if (!move) {
-    if (!activeNumber || corners.size !== 4) {
-      feedback.textContent = 'Choose a digit and select four empty cells.';
+    if (!activeNumber || corners.size !== 4 || (guide.finnedXWing && !fins.size)) {
+      feedback.textContent = guide.finnedXWing ? 'Choose a digit and mark four corners and at least one fin.' :
+        'Choose a digit and select four empty cells.';
       return;
     }
-    const matches = moves.filter(candidate => activeNumber.digit === candidate.candidates[0] &&
-      candidate.xWing.corners.every(cell => corners.has(cell)));
+    const matches = moves.filter(candidate => {
+      const pattern = SudokuPractice.pattern(candidate);
+      const candidateFins = pattern.fins ?? [];
+      return activeNumber.digit === candidate.candidates[0] && pattern.corners.every(cell => corners.has(cell)) &&
+        candidateFins.length === fins.size && candidateFins.every(cell => fins.has(cell));
+    });
     if (!matches.length) {
-      feedback.textContent = 'That digit and those corners don’t form an actionable X-Wing. Try again or tap Hint.';
+      feedback.textContent = guide.finnedXWing ?
+        'That digit, those corners, and those fins don’t form an actionable Finned X-Wing. Try again or tap Hint.' :
+        'That digit and those corners don’t form an actionable X-Wing. Try again or tap Hint.';
       return;
     }
     practice.move = matches[0];
     practice.matches = matches;
     practice.undo = [];
     practicePrompt();
-    feedback.textContent = 'You found the X-Wing! Now erase the pencil marks it rules out.';
+    feedback.textContent = `You found the ${technique.name}! Now erase the pencil marks it rules out.`;
     render();
     return;
   }
@@ -844,24 +1013,30 @@ $('practice-check').onclick = () => {
   }).sort((a, b) => a.missing + a.extra - b.missing - b.extra)[0];
   const {missing, extra} = score;
   feedback.textContent = extra ?
-    'Some pencil marks you erased aren’t ruled out by this X-Wing. Restore those marks and check again.' :
-    missing ? `${missing} more pencil ${missing === 1 ? 'mark to erase' : 'marks to erase'}. Check the lines that pass through the four corners.` :
+    `Some pencil marks you erased aren’t ruled out by this ${technique.name}. Restore those marks and check again.` :
+    missing ? `${missing} more pencil ${missing === 1 ? 'mark to erase' : 'marks to erase'}. ${move.finnedXWing ? 'Check the cover line inside the fin’s box.' : 'Check the lines that pass through the four corners.'}` :
     'Correct! You erased exactly the right pencil marks. Try the next example when you’re ready.';
 };
 
 $('practice-undo').onclick = () => {
   const action = practice.undo.pop();
   if (!action) return;
-  const {index, previous, picked} = action;
+  const {index, previous, marker, picked, moved} = action;
   if (previous) practice.notes[index] = previous;
-  else if (picked) practice.corners.add(index);
-  else practice.corners.delete(index);
+  else {
+    if (picked) practice[marker].add(index);
+    else practice[marker].delete(index);
+    if (moved) practice[moved].add(index);
+  }
   $('practice-feedback').textContent = '';
   render();
 };
 
 $('practice-hint').onclick = () => openLesson(practice.move ?? practice.guide);
 $('practice-assistance').onchange = practicePrompt;
+$('practice-technique').onchange = nextPracticeExample;
+$('practice-corners').onclick = () => choosePracticeMarker('corners');
+$('practice-fins').onclick = () => choosePracticeMarker('fins');
 $('practice-next').onclick = nextPracticeExample;
 $('open-practice').onclick = () => {
   if (practice || activeLesson || puzzleRequests || $('solved-dialog').open) return;
@@ -874,7 +1049,8 @@ $('practice-return').onclick = () => {
   practice = undefined;
   $('app').classList.remove('practicing');
   for (const cell of boardCells) {
-    cell.classList.remove('practice-picked', 'practice-corner');
+    cell.classList.remove('practice-picked', 'practice-corner', 'practice-fin-picked');
+    for (const mark of cell.querySelectorAll('.lesson-fin')) mark.classList.remove('lesson-fin');
     cell.removeAttribute('aria-pressed');
   }
   render();

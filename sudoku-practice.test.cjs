@@ -82,3 +82,74 @@ test('practice deck survives reopening and cycles only after every example has a
   assert.notEqual(reopen(), cycle.at(-1));
   assert.deepEqual([...stored.keys()], ['our-sudoku-practice-x-wing-v1']);
 });
+
+test('Finned practice positions cover both orientations, all digits, gaps, multiple fins, and decoys', () => {
+  const finned = practice.techniques['finned-x-wing'];
+  const counts = {row: 0, column: 0};
+  const digitsByOrientation = {row: new Set(), column: new Set()};
+  const kinds = {row: new Set(), column: new Set()};
+  const positions = new Set();
+  const originals = new Set();
+  const unitsAt = cell => [Math.floor(cell / 9), 9 + cell % 9,
+    18 + Math.floor(cell / 27) * 3 + Math.floor(cell % 9 / 3)];
+  for (const [index] of finned.examples.entries()) {
+    const {puzzle, entries, notes, moves, guide} = practice.example(finned, index);
+    assert.ok(guide);
+    assert.ok(!positions.has(entries.join('')) && !originals.has(puzzle));
+    positions.add(entries.join(''));
+    originals.add(puzzle);
+    const original = generator.search(Array.from(puzzle, Number), 2);
+    assert.equal(original.count, 1);
+    assert.ok(entries.every((digit, cell) => (puzzle[cell] === '0' ||
+      Number(puzzle[cell]) === digit) && (!digit || digit === Number(original.answer[cell]))));
+    const verified = generator.search(entries, 2);
+    assert.equal(verified.count, 1);
+    assert.equal(verified.answer, original.answer);
+    assert.equal(generator.logicalSolve(entries).answer, original.answer);
+    for (const [cell, marks] of notes.entries()) {
+      const legal = entries[cell] ? [] : Array.from({length: 9}, (_, i) => i + 1)
+        .filter(digit => !entries.some((other, index) => other === digit &&
+          unitsAt(index).some(unit => unitsAt(cell).includes(unit))));
+      assert.deepEqual([...marks], legal);
+    }
+    for (const move of moves) {
+      const {corners, fins, finBox, finCover, plainBase, finnedBase, baseRegions, coverRegions, orientation} = move.finnedXWing;
+      const digit = move.candidates[0];
+      const candidates = entries.flatMap((_, cell) => notes[cell].includes(digit) ? [cell] : []);
+      const line = unit => candidates.filter(cell => unitsAt(cell).includes(unit));
+      const sorted = items => [...items].sort((a, b) => a - b);
+      assert.deepEqual(sorted(line(plainBase)), sorted(corners.slice(0, 2)));
+      assert.deepEqual(sorted(line(finnedBase)), sorted([...corners.slice(2), ...fins]));
+      assert.deepEqual(sorted(corners), sorted(baseRegions.flatMap(base => line(base)
+        .filter(cell => unitsAt(cell).some(unit => coverRegions.includes(unit))))));
+      const finCorner = corners.slice(2).filter(cell => unitsAt(cell).includes(finBox));
+      assert.equal(finCorner.length, 1);
+      assert.ok(fins.every(cell => unitsAt(cell).includes(finBox)));
+      assert.ok(unitsAt(finCorner[0]).includes(finCover));
+      const targets = line(finCover).filter(cell => unitsAt(cell).includes(finBox) &&
+        ![...corners, ...fins].includes(cell));
+      assert.ok(targets.length);
+      assert.deepEqual(sorted(move.eliminations.map(({cell}) => cell)), sorted(targets));
+      for (const {cell, candidates} of move.eliminations) {
+        assert.deepEqual([...candidates], [digit]);
+        const forced = [...entries];
+        forced[cell] = digit;
+        assert.equal(generator.search(forced, 1).count, 0);
+      }
+      if (move === guide) {
+        counts[orientation]++;
+        digitsByOrientation[orientation].add(digit);
+        const axis = orientation === 'row' ? 1 : 0;
+        const distance = Math.max(...fins.map(cell => Math.abs(unitsAt(cell)[axis] - unitsAt(finCorner[0])[axis])));
+        kinds[orientation].add(fins.length === 2 ? 'multiple' : distance === 1 ? 'adjacent' : 'gap');
+        assert.ok(candidates.some(cell => ![...corners, ...fins, ...targets].includes(cell) &&
+          unitsAt(cell).some(unit => unit === finBox || coverRegions.includes(unit))));
+      }
+    }
+  }
+  assert.deepEqual(counts, {row: 16, column: 16});
+  for (const orientation of ['row', 'column']) {
+    assert.equal(digitsByOrientation[orientation].size, 9);
+    assert.deepEqual(kinds[orientation], new Set(['adjacent', 'gap', 'multiple']));
+  }
+});

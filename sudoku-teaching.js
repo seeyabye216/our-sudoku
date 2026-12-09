@@ -11,7 +11,7 @@ const SudokuTeaching = (() => {
     return [row, 9 + column, 18 + Math.floor(row / 3) * 3 + Math.floor(column / 3)];
   }
 
-  function findXWing(entries, notes) {
+  function findXWing(entries, notes, technique = 'x-wing') {
     const permitted = entries.map((digit, cell) => {
       if (digit) return 0;
       const units = unitsAt(cell);
@@ -21,9 +21,11 @@ const SudokuTeaching = (() => {
     const displayed = notes.map((marks, cell) => permitted[cell] & mask(marks));
     // Unmarked cells still count as possible positions. They cannot become visible corners or removals.
     const candidates = permitted.map((legal, cell) => notes[cell].length ? displayed[cell] : legal);
-    const step = SudokuGenerator.findLogicalStep(candidates, 'x-wing', {
-      acceptXWing: wing => wing.source.every(cell => displayed[cell] & wing.mask) &&
-        wing.cells.some(cell => displayed[cell] & wing.mask),
+    const visible = wing => wing.source.every(cell => displayed[cell] & wing.mask) &&
+      wing.cells.some(cell => displayed[cell] & wing.mask);
+    const step = SudokuGenerator.findLogicalStep(candidates, technique, {
+      acceptXWing: visible,
+      acceptFinnedXWing: visible,
     });
     if (!step) return null;
 

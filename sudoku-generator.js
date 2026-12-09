@@ -256,7 +256,7 @@ const SudokuGenerator = (() => {
     }
   }
 
-  function finnedXWing(candidates) {
+  function finnedXWing(candidates, {acceptFinnedXWing} = {}) {
     for (const orientation of ['row', 'column']) {
       const rowBased = orientation === 'row';
       const bases = rowBased ? units.slice(0, 9) : units.slice(9, 18);
@@ -284,11 +284,12 @@ const SudokuGenerator = (() => {
               !baseRegions.includes(cellUnits[cell][rowBased ? 0 : 1]) && (candidates[cell] & mask));
             if (targets.length && targets.every(cell => candidates[cell] & ~mask)) {
               const corners = [plain, finned].flatMap(line => covers.map(offset => bases[line][offset]));
-              return {
+              const wing = {
                 cells: targets, mask, source: [...corners, ...fins], orientation, baseRegions, coverRegions,
                 finnedXWing: {orientation, corners, fins, finBox, finCover: cover,
                   plainBase: baseRegions[0], finnedBase: baseRegions[1], baseRegions, coverRegions},
               };
+              if (!acceptFinnedXWing || acceptFinnedXWing(wing)) return wing;
             }
           }
         }
@@ -477,9 +478,9 @@ const SudokuGenerator = (() => {
     };
   }
 
-  function findLogicalStep(masks, techniqueName, {grid, clues = grid, acceptXWing} = {}) {
+  function findLogicalStep(masks, techniqueName, {grid, clues = grid, acceptXWing, acceptFinnedXWing} = {}) {
     const enabled = techniques.filter(technique => !techniqueName || technique.name === techniqueName);
-    const context = {grid, acceptXWing, uniqueAnswer: lookupUniqueAnswer(clues ? Array.from(clues, Number) : [], () => false)};
+    const context = {grid, acceptXWing, acceptFinnedXWing, uniqueAnswer: lookupUniqueAnswer(clues ? Array.from(clues, Number) : [], () => false)};
     const step = nextStep(masks, enabled, context);
     if (step) return describeStep(step, masks);
   }
